@@ -4,7 +4,7 @@ import './style.css';
 import { Avatar } from './avatar';
 import * as audio from './audio';
 import { ACTION, LEVELS, SPRINT, applyVerdict, buildCourse, judge, poseDeck, newTally, stars, type Action, type Obstacle, type Pace, type Verdict } from './course';
-import { flipArms, MotionTracker, newState, POSES, T, zeroPoses, type PoseDef, type Lane, type PoseName } from './motion';
+import { flipArms, MotionTracker, POSES, T, type PoseDef, type PoseName } from './motion';
 import { PoseCamera } from './pose';
 import { drawPoseFigure, Kit, World, type ViewMode } from './world';
 
@@ -15,7 +15,6 @@ const testVideo = import.meta.env.DEV ? new URLSearchParams(location.search).get
 const cam = new PoseCamera(), tracker = new MotionTracker(), kit = new Kit();
 let world: World, avatar: Avatar;
 let mode: 'title' | 'setup' | 'intro' | 'count' | 'play' | 'paused' | 'result' | 'final' = 'title';
-let input: 'cam' | 'keys' = 'cam';
 let view = store.get('view', 'avatar') as ViewMode, pace = store.get('pace', 'normal') as Pace, hideRoom = store.get('hideRoom', '0') === '1';
 let level = 0, course = buildCourse(LEVELS[0], 'normal', 1), dist = 0, tally = newTally(), total = 0, clock = 0;
 let pending: { ob: Obstacle; tc: number }[] = [], nextOb = 0, cueFor = -1, jumpT = -1, jumpSeen = -1e9, px = 0, lostSince = 0, gestureHold = 0, gestureArmed = false;
@@ -54,22 +53,21 @@ function seg<Tv extends string>(name: string, label: string, options: [Tv, strin
 }
 const VIEWS: [ViewMode, string][] = [['avatar', '3D 캐릭터'], ['me', '내 모습 합성'], ['fps', '1인칭 시점']];
 async function setView(v: ViewMode) { view = v; store.set('view', v); await syncMasks(); tools(); }
-async function syncMasks() { await cam.setMasks(input === 'cam' && (view === 'me' || hideRoom)); }
+async function syncMasks() { await cam.setMasks(view === 'me' || hideRoom); }
 
 function title() {
   mode = 'title'; dist = 0; world.setTheme(0); world.setCourse([]); hudOn(false); audio.stopMusic();
   const best = store.get('best', '');
   screen(`<section class="title"><h1>하늘길 달리기</h1>
     <p class="lead">웹캠 앞에서 뛰고, 앉고, 피하세요. 화면 속 캐릭터가 내 동작을 그대로 따라 합니다.</p>
-    <div class="row"><button class="btn main" data-go>웹캠으로 시작</button><button class="btn" id="kb">키보드로 해보기</button></div>
+    <div class="row"><button class="btn main" data-go>웹캠으로 시작</button></div>
     ${seg('view', '내 모습을 보여 주는 방식', VIEWS, view, (v) => void setView(v))}
     ${seg<Pace>('pace', '빠르기', [['easy', '천천히'], ['normal', '보통'], ['fast', '빠르게']], pace, (v) => { pace = v; store.set('pace', v); })}
     ${best ? `<p class="lead" style="margin:20px 0 0">최고 점수 ${Number(best).toLocaleString()}점</p>` : ''}</section>`, false, () => void setup());
-  $('#kb').onclick = () => { audio.unlock(); input = 'keys'; tracker.state = newState(); tracker.state.visible = true; if (view === 'me') void setView('avatar'); total = 0; intro(0); };
 }
 
 async function setup() {
-  audio.unlock(); mode = 'setup'; input = 'cam'; tracker.resetCalibration();
+  audio.unlock(); mode = 'setup'; tracker.resetCalibration();
   screen(`<section class="panel setup"><div class="cam"><canvas id="setcam" width="640" height="480"></canvas></div><div>
     <h2>준비 자세</h2><p id="msg">카메라와 동작 인식을 준비하고 있어요.</p><div class="meter"><i id="cal"></i></div>
     <p>머리부터 발끝까지 보이도록 2~3m 떨어져 주세요. 무릎까지만 보여도 할 수 있어요.</p>
@@ -104,12 +102,11 @@ function intro(i: number) {
   mode = 'intro'; level = i; const lv = LEVELS[i]; hudOn(false); world.setTheme(lv.theme); world.setCourse([]); dist = 0;
   const acts: Action[] = ['run', ...new Set(lv.kinds.map((k) => ACTION[k]))], fresh = new Set(i ? lv.fresh.map((k) => ACTION[k]) : []);
   const before = new Set<Action>(LEVELS.slice(0, i).flatMap((l) => l.kinds.map((k) => ACTION[k])));
-  const keyName: Record<Action, string> = { run: '스페이스 연타', jump: '↑', duck: '↓', left: '←', right: '→', pose: 'D', punch: 'F' };
   const name: Record<Action, string> = { run: '제자리 뛰기', jump: '점프', duck: '앉기', left: '왼쪽으로', right: '오른쪽으로', pose: '모양 따라 하기', punch: '펀치' };
   screen(`<section class="panel"><h2>${i + 1}단계 ${lv.name}</h2><p>${lv.sub}. 화살표 길에서는 제자리에서 힘껏 뛰어요.</p>
-    <div class="moves">${acts.map((a) => `<div class="move ${fresh.has(a) && !before.has(a) ? 'new' : ''}">${icon(a)}${name[a]}${input === 'keys' ? ` (${keyName[a]})` : ''}</div>`).join('')}</div>
+    <div class="moves">${acts.map((a) => `<div class="move ${fresh.has(a) && !before.has(a) ? 'new' : ''}">${icon(a)}${name[a]}</div>`).join('')}</div>
     <div class="row"><button class="btn main" data-go>출발</button><button class="btn" id="home">처음으로</button></div>
-    ${input === 'cam' ? '<p class="hint">양손을 번쩍 들고 잠깐 기다려도 출발합니다.</p>' : ''}</section>`, true, () => play(i));
+    <p class="hint">양손을 번쩍 들고 잠깐 기다려도 출발합니다.</p></section>`, true, () => play(i));
   $('#home').onclick = () => { cam.stop(); title(); };
 }
 
@@ -128,7 +125,7 @@ function pause(msg = '잠깐 쉬는 중') {
   if (mode !== 'play' && mode !== 'count') return;
   clearInterval(countTimer); $('#count').textContent = ''; mode = 'paused'; audio.stopMusic();
   const go = () => { screen(''); countdown(() => audio.startMusic(level)); };
-  screen(`<section class="panel" style="max-width:560px"><h2>${msg}</h2><p>${input === 'cam' ? '준비되면 양손을 번쩍 들거나 단추를 눌러 주세요.' : '준비되면 단추를 누르거나 스페이스 키를 눌러 주세요.'}</p><div class="row" style="margin-top:22px"><button class="btn main" data-go>이어서 하기</button><button class="btn" id="home">그만하기</button></div></section>`, true, go);
+  screen(`<section class="panel" style="max-width:560px"><h2>${msg}</h2><p>준비되면 양손을 번쩍 들거나 단추를 눌러 주세요.</p><div class="row" style="margin-top:22px"><button class="btn main" data-go>이어서 하기</button><button class="btn" id="home">그만하기</button></div></section>`, true, go);
   $('#home').onclick = () => { cam.stop(); title(); };
 }
 function finishLevel() {
@@ -138,8 +135,8 @@ function finishLevel() {
   const go = () => (last ? finale() : intro(level + 1));
   screen(`<section class="panel"><h2>${level + 1}단계 완주!</h2><div class="stars" aria-label="별 ${n}개">${'<b>★</b>'.repeat(n)}${'★'.repeat(3 - n)}</div>
     <div class="stats"><div>점수<strong>${tally.score.toLocaleString()}</strong></div><div>완벽<strong>${tally.perfect}</strong></div><div>좋아요<strong>${tally.good}</strong></div><div>아쉬움<strong>${tally.miss}</strong></div><div>최고 콤보<strong>${tally.best}</strong></div>
-    <div>점프<strong>${s.jumps - startCounts.jumps}회</strong></div><div>앉기<strong>${s.squats - startCounts.squats}회</strong></div>${input === 'cam' ? `<div>발걸음<strong>${s.steps - startCounts.steps}보</strong></div>` : ''}</div>
-    <div class="row"><button class="btn main" data-go>${last ? '최종 결과 보기' : '다음 단계'}</button><button class="btn" id="again">다시 하기</button></div>${input === 'cam' ? '<p class="hint">양손을 번쩍 들어도 넘어갑니다. 숨을 고르고 천천히 하세요.</p>' : ''}</section>`, true, go);
+    <div>점프<strong>${s.jumps - startCounts.jumps}회</strong></div><div>앉기<strong>${s.squats - startCounts.squats}회</strong></div><div>발걸음<strong>${s.steps - startCounts.steps}보</strong></div></div>
+    <div class="row"><button class="btn main" data-go>${last ? '최종 결과 보기' : '다음 단계'}</button><button class="btn" id="again">다시 하기</button></div><p class="hint">양손을 번쩍 들어도 넘어갑니다. 숨을 고르고 천천히 하세요.</p></section>`, true, go);
   $('#again').onclick = () => { total -= tally.score; play(level); };
 }
 function finale() {
@@ -152,36 +149,19 @@ function tools() {
   if (!on) return;
   const add = (s: string, f: () => void) => { const b = document.createElement('button'); b.textContent = s; b.onclick = () => { f(); b.blur(); }; t.append(b); };
   add('잠깐 멈춤', () => pause());
-  const usable = VIEWS.filter(([v]) => input === 'cam' || v !== 'me');
-  add(`시점: ${VIEWS.find(([v]) => v === view)![1]}`, () => void setView(usable[(usable.findIndex(([v]) => v === view) + 1) % usable.length][0]));
-  if (input === 'cam') add(hideRoom ? '방 배경: 숨김' : '방 배경: 보임', () => { hideRoom = !hideRoom; store.set('hideRoom', hideRoom ? '1' : '0'); void syncMasks(); tools(); });
+  add(`시점: ${VIEWS.find(([v]) => v === view)![1]}`, () => void setView(VIEWS[(VIEWS.findIndex(([v]) => v === view) + 1) % VIEWS.length][0]));
+  add(hideRoom ? '방 배경: 숨김' : '방 배경: 보임', () => { hideRoom = !hideRoom; store.set('hideRoom', hideRoom ? '1' : '0'); void syncMasks(); tools(); });
   add(audio.muted ? '소리: 꺼짐' : '소리: 켜짐', () => { audio.setMuted(!audio.muted); tools(); });
 }
 function drawScore() { $('#score strong').textContent = tally.score.toLocaleString(); $('#combo').textContent = tally.combo > 1 ? `${tally.combo} 콤보` : ''; }
 function pop(text: string, color: string) { const p = $('#pop'); p.textContent = text; p.style.color = color; p.className = ''; void p.offsetWidth; p.className = 'on'; }
 
-// ---------- 키보드 (웹캠 없이 해보기) ----------
-const keys = new Set<string>();
+// ---------- 단축키 (멈춤, 시점) ----------
 addEventListener('keydown', (e) => {
-  if (e.repeat) return; keys.add(e.code);
-  if (e.code === 'Space' && primary && mode !== 'title' && mode !== 'setup' && document.activeElement?.tagName !== 'BUTTON') { e.preventDefault(); primary(); return; }
+  if (e.repeat) return;
   if (e.code === 'Escape' || e.code === 'KeyP') pause();
   if (e.code === 'KeyV' && !$('#hud').hidden) ($('#tools').children[1] as HTMLButtonElement).click();
-  if (input !== 'keys' || mode !== 'play') return;
-  const s = tracker.state, now = performance.now();
-  if (e.code === 'ArrowUp' && !s.airborne) { s.airborne = true; s.jumpAt = now; s.jumps++; }
-  if (e.code === 'ArrowDown') s.squats++;
-  if (e.code === 'Space') { e.preventDefault(); s.steps++; s.stepAt = now; s.stepSide = s.stepSide === 'R' ? 'L' : 'R'; }
-  if (e.code === 'KeyF') { s.punchAt = now; s.punchSide = s.punchSide === 'R' ? 'L' : 'R'; s.punches++; }
 });
-addEventListener('keyup', (e) => keys.delete(e.code));
-addEventListener('blur', () => keys.clear());
-function keyMotion(now: number) {
-  const s = tracker.state; s.t = now; s.visible = true;
-  if (s.airborne && now - s.jumpAt > 520) s.airborne = false;
-  s.duck = keys.has('ArrowDown'); s.lane = ((keys.has('ArrowRight') ? 1 : 0) - (keys.has('ArrowLeft') ? 1 : 0)) as Lane; s.offset = s.lane; s.run = 0.4;
-  s.poses = zeroPoses(keys.has('KeyD') ? 1 : 0); tracker.record();
-}
 
 // ---------- 거울 화면 ----------
 const BONES = [[11, 12], [11, 23], [12, 24], [23, 24], [11, 13], [13, 15], [12, 14], [14, 16], [23, 25], [25, 27], [24, 26], [26, 28]];
@@ -217,7 +197,7 @@ function frame(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   frames.n++; if (now - frames.t > 1000) { frames = { t: now, n: 0, fps: frames.n * 1000 / (now - frames.t) }; document.documentElement.dataset.fps = frames.fps.toFixed(0); }
   const st = tracker.state;
-  if (input === 'cam' && cam.ready && mode !== 'title' && cam.detect(now)) {
+  if (cam.ready && mode !== 'title' && cam.detect(now)) {
     if (mode === 'setup') {
       const p = tracker.calibrate(cam.landmarks, cam.aspect, now), m = $('#msg');
       $('#cal').style.width = `${p * 100}%`; drawMirror($('#setcam'), true);
@@ -225,14 +205,13 @@ function frame(now: number) {
       if (p >= 1) { audio.sfx.good(); total = 0; intro(0); }
     } else tracker.update(cam.landmarks, cam.world, cam.aspect, now);
   } else if (mode === 'setup' && cam.video.readyState >= 2 && !cam.ready) drawMirror($('#setcam'), true);
-  if (input === 'keys') keyMotion(now);
-  if (input === 'cam' && !st.visible) { st.airborne = false; st.duck = false; }
+  if (!st.visible) { st.airborne = false; st.duck = false; }
 
-  const mir = $('#mirror'), showMirror = input === 'cam' && !['title', 'setup'].includes(mode); mir.hidden = !showMirror;
+  const mir = $('#mirror'), showMirror = !['title', 'setup'].includes(mode); mir.hidden = !showMirror;
   if (showMirror) { drawMirror($('#mir'), false); mir.lastElementChild!.textContent = statusText(); }
 
   // 양손 번쩍: 멀리 서서도 다음으로 넘어가기
-  if (input === 'cam' && primary && ['intro', 'result', 'paused', 'final'].includes(mode) && cam.landmarks) {
+  if (primary && ['intro', 'result', 'paused', 'final'].includes(mode) && cam.landmarks) {
     if (st.poses.Y < 0.3) gestureArmed = true;
     gestureHold = gestureArmed && st.poses.Y > 0.6 ? gestureHold + dt : 0;
     const b = document.querySelector<HTMLElement>('[data-go]'); if (b) b.style.background = gestureHold ? `linear-gradient(90deg, var(--teal) ${gestureHold * 90}%, var(--sun) 0)` : '';
@@ -242,22 +221,21 @@ function frame(now: number) {
   if (st.jumpAt !== jumpSeen) { jumpSeen = st.jumpAt; if (mode === 'play') { jumpT = 0; audio.sfx.jump(); } }
   if (jumpT >= 0) { jumpT += dt; if (jumpT > 0.68) jumpT = -1; }
   const arc = jumpT >= 0 ? 4 * 1.2 * (jumpT / 0.68) * (1 - jumpT / 0.68) : 0;
-  const jumpY = Math.max(arc, input === 'cam' && st.airborne ? st.rise * 0.5 : 0);
+  const jumpY = Math.max(arc, st.airborne ? st.rise * 0.5 : 0);
 
   if (mode === 'play') {
     clock += dt * 1000; dist += course.speed * dt;
-    if (input === 'cam') { if (!cam.landmarks) { lostSince ||= now; if (now - lostSince > 1800) pause('화면 안으로 들어와 주세요'); } else lostSince = 0; }
+    if (!cam.landmarks) { lostSince ||= now; if (now - lostSince > 1800) pause('화면 안으로 들어와 주세요'); } else lostSince = 0;
     stepCourse(now);
   }
   const off = Math.sign(st.offset) * Math.max(0, Math.abs(st.offset) - T.dead); // 가운데 근처의 작은 흔들림은 무시
   const targetX = Math.max(-2.1, Math.min(2.1, off * 2.6)); px += ((mode === 'play' || mode === 'count' ? targetX : 0) - px) * (1 - Math.exp(-dt * 14));
   const menu = ['title', 'setup', 'intro', 'result', 'final'].includes(mode), moving = mode === 'play';
-  avatar.update({ world: input === 'cam' && mode !== 'title' && mode !== 'setup' ? cam.world : null, run: st.run, airborne: st.airborne || jumpT >= 0, duck: st.duck, jumpY, dt, keys: input === 'keys', punch: st.punchAt, punchSide: st.punchSide, running: moving || mode === 'title', cadence: st.cadence, stepAt: st.stepAt, stepSide: st.stepSide, armPose: input === 'keys' && keys.has('KeyD') ? keyArms() : null });
+  avatar.update({ world: mode !== 'title' && mode !== 'setup' ? cam.world : null, run: st.run, airborne: st.airborne || jumpT >= 0, duck: st.duck, jumpY, dt, punch: st.punchAt, punchSide: st.punchSide, running: moving || mode === 'title', cadence: st.cadence, stepAt: st.stepAt, stepSide: st.stepSide });
   avatar.group.position.y = 0.02;
-  if (view === 'me' && input === 'cam') world.updateMe(cam.cutout, tracker.base, cam.aspect, px, st.offset, Math.max(0, jumpY - st.rise * 0.56));
+  if (view === 'me') world.updateMe(cam.cutout, tracker.base, cam.aspect, px, st.offset, Math.max(0, jumpY - st.rise * 0.56));
   world.update({ dist, dt: mode === 'paused' ? 0 : dt, time: now / 1000, px, jumpY, bodyH: view === 'fps' ? (st.duck ? 0.25 : 0.85) : avatar.height, view, speed: moving ? course.speed : 0, menu });
 }
-const keyArms = () => { const o = upcoming(), a = POSES[o?.pose ?? 'Y'].arms; return o?.flip ? flipArms(a) : a; };
 const upcoming = () => course.obstacles.find((o) => !o.verdict && o.d > dist - 1);
 
 let lastSteps = 0;
