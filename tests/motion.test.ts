@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { MotionTracker, POSES, poseScore, armAngles, legShape, type PoseDef, type PoseName, type Pt } from '../src/motion';
 const A = 4 / 3;
 /** 간단한 사람 모형. dx 는 본인 오른쪽(+), dy 는 위(+), 단위는 몸통 길이 */
-function body(o: { dx?: number; dy?: number; squat?: number; pose?: PoseName; upperOnly?: boolean; knee?: number; zoom?: number } = {}): Pt[] {
+function body(o: { dx?: number; dy?: number; squat?: number; pose?: PoseName; upperOnly?: boolean; knee?: number; ankle?: number; tilt?: number; zoom?: number } = {}): Pt[] {
   const T = 0.2, cx = 0.5 - ((o.dx ?? 0) * T) / A, sh = 0.35 - (o.dy ?? 0) * T + (o.squat ?? 0) * T, hip = sh + T, p: Pt[] = Array.from({ length: 33 }, () => ({ x: cx, y: 0.2, z: 0, visibility: 1 }));
   const put = (i: number, side: number, x: number, y: number) => { p[i] = { x: cx - (side * x * T) / A, y, z: 0, visibility: 1 }; }; // 본인 오른쪽 = 영상 왼쪽
   const d: PoseDef | null = o.pose ? POSES[o.pose] : null, a = d ? d.arms : [-80, -80, -80, -80];
@@ -11,6 +11,7 @@ function body(o: { dx?: number; dy?: number; squat?: number; pose?: PoseName; up
     put(E, s, ex, ey); put(W, s, ex + Math.cos(f / 57.3) * 0.5, ey - Math.sin(f / 57.3) * 0.5 * T);
     put(H, s, 0.2, hip); put(K, s, 0.2, hip + 0.16 + (s > 0 ? o.knee ?? 0 : 0) * T); put(N, s, d?.legs === 'wide' ? 0.6 : 0.2, hip + 0.32); if (d?.legs === 'up' && s > 0) put(K, s, 0.4, hip + 0.09);
   }
+  if (o.ankle) p[28].y += o.ankle * T; if (o.tilt) { p[26].y += o.tilt * T; p[28].y += o.tilt * T * 2; }
   if (o.zoom) for (const q of p) { q.x = 0.5 + (q.x - 0.5) * o.zoom; q.y = 0.6 + (q.y - 0.6) * o.zoom; }
   if (o.upperOnly) for (let i = 23; i < 33; i++) p[i].visibility = 0.05;
   return p;
@@ -28,6 +29,10 @@ describe('동작 인식', () => {
   it('본인 기준 좌우를 맞게 읽는다', () => { const { feed } = ready(); expect(feed(body({ dx: 0.8 }), 10).lane).toBe(1); expect(feed(body(), 10).lane).toBe(0); expect(feed(body({ dx: -0.8 }), 10).lane).toBe(-1); });
   it('상반신만 보여도 점프·앉기가 된다', () => { const { feed } = ready({ upperOnly: true }); expect(feed(body({ dy: 0.5, upperOnly: true }), 6).airborne).toBe(true); feed(body({ upperOnly: true }), 10); expect(feed(body({ squat: 0.7, upperOnly: true }), 10).duck).toBe(true); });
   it('제자리 뛰기를 센다', () => { const { m, feed } = ready(); for (let i = 0; i < 12; i++) feed(body({ knee: i % 2 ? 0.3 : -0.3 }), 8); expect(m.state.steps).toBeGreaterThan(8); expect(m.state.run).toBeGreaterThan(0.6); });
+  it('발을 살짝만 들며 가볍게 뛰어도 걸음을 센다 (한쪽으로 기울어 서도)', () => { // 2026-12-30 사용자가 겪은 문제
+    for (const tilt of [0, 0.08]) { const { m, feed } = ready({ tilt }); feed(body({ tilt }), 30); for (let i = 0; i < 90; i++) { const k = Math.sin(i * 0.31); feed(body({ tilt, knee: k * 0.06, ankle: k * 0.18 }), 1); } expect(m.state.steps).toBeGreaterThanOrEqual(7); }
+  });
+  it('가만히 서 있을 때의 떨림은 걸음이 아니다', () => { const { m, feed } = ready(); let r = 7; const n = () => ((r = (r * 16807) % 2147483647) / 2147483647 - 0.5) * 0.06; for (let i = 0; i < 300; i++) feed(body({ knee: n(), ankle: n() }), 1); expect(m.state.steps).toBe(0); });
   it('모든 신체 모양을 알아보고 서로 헷갈리지 않는다', () => {
     const names = Object.keys(POSES) as PoseName[], score = (a: PoseName | undefined, b: PoseName) => { const p = body({ pose: a }); return poseScore(armAngles(p, A), b, legShape(p, A, 0.2)); };
     for (const a of names) for (const b of names) { const s = score(a, b); if (a === b) expect(s, a).toBeGreaterThan(0.9); else if (a !== 'CRANE' || b !== 'T') expect(s, `${a}를 ${b}로`).toBeLessThan(0.72); } // 학다리는 비행기 팔에 다리만 더한 모양

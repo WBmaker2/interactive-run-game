@@ -4,7 +4,9 @@
 import bpy, math, sys, os
 from mathutils import Vector as V
 out = sys.argv[sys.argv.index('--') + 1]
-FPS, DUR = 15, 30
+SOFT = os.environ.get('SOFT')  # 발을 살짝만 드는 가벼운 제자리 뛰기 영상(0~3초 가만히, 3초부터 뛰기)
+FPS, DUR = (30, 9) if SOFT else (15, 30)
+LIFT, STEPS = (float(SOFT), 3.0) if SOFT else (.30, 2.6)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 S = bpy.context.scene
 def mat(n, c, r=.7):
@@ -38,16 +40,16 @@ def bump(t, a, b, e=.3):  # a~b 사이에서 1, 앞뒤 e초 부드럽게
     f = lambda x: max(0, min(1, x)) ** 2 * (3 - 2 * max(0, min(1, x)))
     return f((t - a) / e) * (1 - f((t - b + e) / e))
 def pose(t):
-    run = bump(t, 4, 8); sq = bump(t, 13, 14.6, .35)
+    run = bump(t, 3, 99) if SOFT else bump(t, 4, 8); sq = bump(t, 13, 14.6, .35)
     jump = sum(max(0, 1 - ((t - c) / .3) ** 2) for c in (9.5, 11.5)) * .30
     dx = -.45 * bump(t, 16, 18, .4) + .45 * bump(t, 19, 21, .4)      # 본인 기준 오른쪽 = 화면 왼쪽(-X)
     up, tee = bump(t, 22, 24), bump(t, 25, 27); pr = bump(t, 28, 28.6, .15); pl = bump(t, 29, 29.6, .15)
-    ph = t * 2.6 * math.tau / 2
+    ph = t * STEPS * math.tau / 2
     c = V((dx, 0, .93 - .36 * sq + jump + .02 * run * abs(math.sin(ph))))
     J = {'hip': c, 'ch': c + V((0, -.06 * sq, .46))}
     for s, k in (('R', -1), ('L', 1)):
         J['sh' + s] = J['ch'] + V((k * .185, 0, .0)); J['hp' + s] = c + V((k * .095, 0, -.02))
-        lift = run * max(0, math.sin(ph + (0 if k < 0 else math.pi))) * .30
+        lift = run * max(0, math.sin(ph + (0 if k < 0 else math.pi))) * LIFT
         J['an' + s] = V((dx + k * (.11 + .06 * sq), 0 + lift * .35, .08 + jump * 1.0 + lift))
         J['kn' + s] = ik(J['hp' + s], J['an' + s], .43, .43, V((k * .15, -1, 0)))
         w = V((k * .27, -.05, c.z - .02))

@@ -40,7 +40,7 @@ export interface MotionState extends Sample {
   jumpAt: number; punchAt: number; punchSide: 'R' | 'L';
 }
 export const T = {
-  /** 발목이 보일 때 / 안 보일 때 점프로 인정하는 어깨 상승량(몸통 길이 기준) */ jump: 0.2, jumpNoFeet: 0.26, foot: 0.13, jumpExit: 0.1, jumpMaxMs: 800, center: 0.3, dead: 0.15, duck: 0.32, duckExit: 0.2, lane: 0.55, laneExit: 0.33, step: 0.09,
+  /** 발목이 보일 때 / 안 보일 때 점프로 인정하는 어깨 상승량(몸통 길이 기준) */ jump: 0.2, jumpNoFeet: 0.26, foot: 0.13, jumpExit: 0.1, jumpMaxMs: 800, center: 0.3, dead: 0.15, duck: 0.32, duckExit: 0.2, lane: 0.55, laneExit: 0.33, /** 걸음으로 인정하는 양발 높이 차이(발목 절반 + 무릎) */ step: 0.07,
 };
 const I = { nose: 0, shL: 11, shR: 12, elL: 13, elR: 14, wrL: 15, wrR: 16, hipL: 23, hipR: 24, knL: 25, knR: 26, anL: 27, anR: 28 };
 const vis = (p?: Pt) => (p?.visibility ?? 1) > 0.5;
@@ -100,7 +100,7 @@ export class MotionTracker {
   state = newState();
   history: Sample[] = [];
   private s: Body | null = null;
-  private kneeSign = 0; private bobMean = 0; private stepTimes: number[] = [];
+  private kneeSign = 0; private flipAt = -1e9; private legMean = 0; private legNow = 0; private bobMean = 0; private stepTimes: number[] = [];
   private ext = { R: [] as { t: number; e: number }[], L: [] as { t: number; e: number }[] };
   private recent: { t: number; sh: number; hip: number; foot: number; width: number }[] = [];
   /** 준비 자세에서 가운데로부터 벗어난 정도(+ 면 본인 오른쪽으로 치우침). 0 이면 가운데 */
@@ -210,12 +210,19 @@ export class MotionTracker {
 
   private updateRun(lm: Pt[], s: Body, base: Base, t: number, dt: number, st: MotionState) {
     this.bobMean += (s.sh - this.bobMean) * (1 - Math.exp(-dt / 0.35));
-    const d = s.legs ? (lm[I.knL].y - lm[I.knR].y) / base.torso : (s.sh - this.bobMean) / base.torso;
-    const th = s.legs ? T.step : 0.022;
+    let d = (s.sh - this.bobMean) / base.torso, th = 0.022;
+    if (s.legs) {
+      // 정면 카메라에서는 가볍게 뛸 때 무릎이 거의 안 움직여 보이므로, 훨씬 크게 움직이는 발목을 함께 봅니다.
+      const knee = (lm[I.knL].y - lm[I.knR].y) / base.torso, ankle = (lm[I.anL].y - lm[I.anR].y) / base.torso;
+      this.legNow += ((s.feet ? knee + ankle * 0.5 : knee * 1.6) - this.legNow) * (1 - Math.exp(-dt / 0.02));
+      this.legMean += (this.legNow - this.legMean) * (1 - Math.exp(-dt / 0.8)); // 비스듬히 서거나 카메라가 기운 만큼은 빼고 봅니다.
+      d = this.legNow - this.legMean; th = T.step;
+    }
     const sign = d > th ? 1 : d < -th ? -1 : 0;
-    if (sign && sign !== this.kneeSign && !st.duck && !st.airborne) {
-      if (this.kneeSign !== 0 && (s.legs || sign > 0)) { st.steps++; this.stepTimes.push(t); if (s.legs) { st.stepAt = t; st.stepSide = sign > 0 ? 'R' : 'L'; } }
-      this.kneeSign = sign;
+    if (sign && sign !== this.kneeSign && !st.duck && !st.airborne && t - this.flipAt > 90) {
+      // 두 발을 1초 안에 번갈아 들었을 때만 걸음으로 셉니다.
+      if (this.kneeSign !== 0 && t - this.flipAt < 1000 && (s.legs || sign > 0)) { st.steps++; this.stepTimes.push(t); if (s.legs) { st.stepAt = t; st.stepSide = sign > 0 ? 'R' : 'L'; } }
+      this.kneeSign = sign; this.flipAt = t;
     }
     this.stepTimes = this.stepTimes.filter((x) => t - x < 1600);
     const target = clamp(this.stepTimes.length / 1.6 / 2.4, 0, 1);
