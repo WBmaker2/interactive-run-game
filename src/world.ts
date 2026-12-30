@@ -1,7 +1,7 @@
 /** 3D 세계: 하늘, 길, 장애물, 장식, 카메라, 내 몸 합성판 */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { POSES, type PoseName } from './motion';
+import { flipArms, POSES, type PoseDef, type PoseName } from './motion';
 import { TILE, rng, type Obstacle, type Verdict } from './course';
 
 export type ViewMode = 'avatar' | 'me' | 'fps';
@@ -22,10 +22,12 @@ export const THEMES: Theme[] = [
 const BLOCK = 24; // 같은 색 길의 길이(m)
 
 /** 포즈 벽: 사람 모양 구멍이 뚫린 그림 */
-export function drawPoseFigure(g: CanvasRenderingContext2D, pose: PoseName, cx: number, foot: number, s: number, width = 1) {
-  const a = POSES[pose]; const line = (pts: number[][], w: number) => { g.lineWidth = w * s * width; g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(cx + x * s, foot - y * s) : g.moveTo(cx + x * s, foot - y * s))); g.stroke(); };
+export function drawPoseFigure(g: CanvasRenderingContext2D, pose: PoseName, cx: number, foot: number, s: number, width = 1, flip = false) {
+  const p: PoseDef = POSES[pose], a = flip ? flipArms(p.arms) : p.arms, k0 = flip ? -1 : 1; const line = (pts: number[][], w: number) => { g.lineWidth = w * s * width; g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(cx + x * s, foot - y * s) : g.moveTo(cx + x * s, foot - y * s))); g.stroke(); };
   g.lineCap = g.lineJoin = 'round';
-  line([[-0.3, 0.12], [-0.14, 0.95], [0.14, 0.95], [0.3, 0.12]], 0.26);
+  if (p.legs === 'wide') line([[-0.62, 0.12], [-0.14, 0.95], [0.14, 0.95], [0.62, 0.12]], 0.26);
+  else if (p.legs === 'up') { line([[-k0 * 0.12, 0.12], [-k0 * 0.12, 0.95], [k0 * 0.12, 0.95], [k0 * 0.5, 0.78], [k0 * 0.3, 0.42]], 0.26); }
+  else line([[-0.3, 0.12], [-0.14, 0.95], [0.14, 0.95], [0.3, 0.12]], 0.26);
   line([[0, 0.95], [0, 1.42]], 0.5);
   for (const [k, u, f] of [[1, a[0], a[1]], [-1, a[2], a[3]]]) {
     const ex = k * (0.24 + Math.cos(u / 57.3) * 0.34), ey = 1.45 + Math.sin(u / 57.3) * 0.34;
@@ -33,12 +35,12 @@ export function drawPoseFigure(g: CanvasRenderingContext2D, pose: PoseName, cx: 
   }
   g.beginPath(); g.arc(cx, foot - 1.92 * s, 0.24 * s * (0.5 + width / 2), 0, 7); g.fill();
 }
-function poseWallTexture(pose: PoseName) {
+function poseWallTexture(pose: PoseName, flip: boolean) {
   const c = document.createElement('canvas'); c.width = 1024; c.height = 512; const g = c.getContext('2d')!;
   g.fillStyle = '#FFD23F'; g.fillRect(0, 0, 1024, 512);
   g.fillStyle = '#F5BC16'; for (let y = 0; y < 512; y += 64) for (let x = (y / 64) % 2 ? 0 : 64; x < 1024; x += 128) g.fillRect(x, y, 64, 64);
-  g.strokeStyle = g.fillStyle = '#FF5A3C'; drawPoseFigure(g, pose, 512, 500, 200, 1.35);
-  g.globalCompositeOperation = 'destination-out'; g.strokeStyle = g.fillStyle = '#000'; drawPoseFigure(g, pose, 512, 500, 200);
+  g.strokeStyle = g.fillStyle = '#FF5A3C'; drawPoseFigure(g, pose, 512, 500, 200, 1.35, flip);
+  g.globalCompositeOperation = 'destination-out'; g.strokeStyle = g.fillStyle = '#000'; drawPoseFigure(g, pose, 512, 500, 200, 1, flip);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
 }
 
@@ -58,7 +60,7 @@ export class World {
   private items: Placed[] = []; private gaps = new Set<number>();
   private bits: THREE.InstancedMesh; private bitData: { p: THREE.Vector3; v: THREE.Vector3; life: number }[] = []; private bitNext = 0;
   private sun = new THREE.DirectionalLight(0xffffff, 2.6); private hemi = new THREE.HemisphereLight(0xffffff, 0x9fb8ff, 1.7);
-  private shadow: THREE.Mesh; private theme = THEMES[0]; private shake = 0; private poseTex = new Map<PoseName, THREE.Texture>();
+  private shadow: THREE.Mesh; private theme = THEMES[0]; private shake = 0; private poseTex = new Map<string, THREE.Texture>();
   private m4 = new THREE.Matrix4(); private q = new THREE.Quaternion(); private lineSeed: { x: number; y: number; z: number }[] = [];
 
   constructor(canvas: HTMLCanvasElement, private kit: Kit) {
@@ -135,11 +137,24 @@ export class World {
   }
   private build(ob: Obstacle): THREE.Object3D {
     if (ob.kind === 'pose') {
-      const p = ob.pose!; if (!this.poseTex.has(p)) this.poseTex.set(p, poseWallTexture(p));
+      const p = `${ob.pose}${ob.flip ? '-' : ''}`; if (!this.poseTex.has(p)) this.poseTex.set(p, poseWallTexture(ob.pose!, !!ob.flip));
       const g = new THREE.Group(), geo = new THREE.PlaneGeometry(6, 3);
       for (let i = 0; i < 5; i++) { // 얇은 판을 겹쳐 구멍 난 벽의 두께를 표현
         const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: this.poseTex.get(p)!, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.6, color: i === 4 ? 0xffffff : 0xc98a10 }));
         m.position.set(0, 1.5, -0.24 + i * 0.06); m.castShadow = i === 0; g.add(m);
+      }
+      return g;
+    }
+    if (ob.kind === 'sprint') { // 뛰기 구간: 시작·끝 문과 바닥의 달리기 화살표
+      const g = new THREE.Group(), len = ob.d - ob.start!;
+      for (const [z, color] of [[len, 0xffd23f], [0, 0xff5a3c]]) {
+        const gate = this.kit.clone('arch'); gate.position.set(0, 0.6, z); gate.scale.setScalar(1.12);
+        gate.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) m.material = new THREE.MeshStandardMaterial({ color, roughness: 0.45, emissive: color, emissiveIntensity: 0.25 }); }); g.add(gate);
+      }
+      const n = Math.floor(len / 3);
+      for (let i = 0; i < n; i++) {
+        const a = this.kit.clone('arrow_big'); a.rotation.x = -Math.PI / 2; a.scale.set(1.9, 1.5, 0.5); a.position.set(0, 0.1, 1.5 + i * 3);
+        a.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) m.material = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffd23f, emissiveIntensity: 0.6 }); }); g.add(a);
       }
       return g;
     }
@@ -155,7 +170,7 @@ export class World {
     if (v === 'miss') this.shake = 0.45;
     const it = this.items.find((i) => i.ob === ob); if (!it) return;
     if (ob.kind === 'bot' && v !== 'miss') { it.vel = new THREE.Vector3((Math.random() - 0.5) * 8, 9, -26); it.spin.set(-9, 3, 5); this.burst(new THREE.Vector3(0, 1.4, it.node.position.z), 40); }
-    else if (v === 'miss' && ob.kind !== 'face' && ob.kind !== 'laser') { it.vel = new THREE.Vector3((Math.random() - 0.5) * 6, 9, -14); it.spin.set(-6, 2, 4); }
+    else if (v === 'miss' && ob.kind !== 'face' && ob.kind !== 'laser' && ob.kind !== 'sprint') { it.vel = new THREE.Vector3((Math.random() - 0.5) * 6, 9, -14); it.spin.set(-6, 2, 4); }
   }
   burst(at: THREE.Vector3, n: number) {
     for (let i = 0; i < n; i++) { const b = this.bitData[this.bitNext = (this.bitNext + 1) % 160]; b.p.copy(at); b.v.set((Math.random() - 0.5) * 9, 3 + Math.random() * 6, (Math.random() - 0.5) * 6 - 4); b.life = 1; }

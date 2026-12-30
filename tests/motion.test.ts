@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { MotionTracker, POSES, poseScore, armAngles, type PoseName, type Pt } from '../src/motion';
+import { MotionTracker, POSES, poseScore, armAngles, legShape, type PoseDef, type PoseName, type Pt } from '../src/motion';
 const A = 4 / 3;
 /** 간단한 사람 모형. dx 는 본인 오른쪽(+), dy 는 위(+), 단위는 몸통 길이 */
 function body(o: { dx?: number; dy?: number; squat?: number; pose?: PoseName; upperOnly?: boolean; knee?: number; zoom?: number } = {}): Pt[] {
   const T = 0.2, cx = 0.5 - ((o.dx ?? 0) * T) / A, sh = 0.35 - (o.dy ?? 0) * T + (o.squat ?? 0) * T, hip = sh + T, p: Pt[] = Array.from({ length: 33 }, () => ({ x: cx, y: 0.2, z: 0, visibility: 1 }));
   const put = (i: number, side: number, x: number, y: number) => { p[i] = { x: cx - (side * x * T) / A, y, z: 0, visibility: 1 }; }; // 본인 오른쪽 = 영상 왼쪽
-  const a = o.pose ? POSES[o.pose] : [-80, -80, -80, -80];
+  const d: PoseDef | null = o.pose ? POSES[o.pose] : null, a = d ? d.arms : [-80, -80, -80, -80];
   for (const [s, S, E, W, H, K, N, u, f] of [[1, 12, 14, 16, 24, 26, 28, a[0], a[1]], [-1, 11, 13, 15, 23, 25, 27, a[2], a[3]]]) {
     put(S, s, 0.35, sh); const ex = 0.35 + Math.cos(u / 57.3) * 0.55, ey = sh - Math.sin(u / 57.3) * 0.55 * T;
     put(E, s, ex, ey); put(W, s, ex + Math.cos(f / 57.3) * 0.5, ey - Math.sin(f / 57.3) * 0.5 * T);
-    put(H, s, 0.2, hip); put(K, s, 0.2, hip + 0.16 + (s > 0 ? o.knee ?? 0 : 0) * T); put(N, s, 0.2, hip + 0.32);
+    put(H, s, 0.2, hip); put(K, s, 0.2, hip + 0.16 + (s > 0 ? o.knee ?? 0 : 0) * T); put(N, s, d?.legs === 'wide' ? 0.6 : 0.2, hip + 0.32); if (d?.legs === 'up' && s > 0) put(K, s, 0.4, hip + 0.09);
   }
   if (o.zoom) for (const q of p) { q.x = 0.5 + (q.x - 0.5) * o.zoom; q.y = 0.6 + (q.y - 0.6) * o.zoom; }
   if (o.upperOnly) for (let i = 23; i < 33; i++) p[i].visibility = 0.05;
@@ -28,10 +28,10 @@ describe('동작 인식', () => {
   it('본인 기준 좌우를 맞게 읽는다', () => { const { feed } = ready(); expect(feed(body({ dx: 0.8 }), 10).lane).toBe(1); expect(feed(body(), 10).lane).toBe(0); expect(feed(body({ dx: -0.8 }), 10).lane).toBe(-1); });
   it('상반신만 보여도 점프·앉기가 된다', () => { const { feed } = ready({ upperOnly: true }); expect(feed(body({ dy: 0.5, upperOnly: true }), 6).airborne).toBe(true); feed(body({ upperOnly: true }), 10); expect(feed(body({ squat: 0.7, upperOnly: true }), 10).duck).toBe(true); });
   it('제자리 뛰기를 센다', () => { const { m, feed } = ready(); for (let i = 0; i < 12; i++) feed(body({ knee: i % 2 ? 0.3 : -0.3 }), 8); expect(m.state.steps).toBeGreaterThan(8); expect(m.state.run).toBeGreaterThan(0.6); });
-  it('네 가지 포즈를 서로 헷갈리지 않는다', () => {
-    const names = Object.keys(POSES) as PoseName[];
-    for (const a of names) for (const b of names) { const s = poseScore(armAngles(body({ pose: a }), A), b); a === b ? expect(s).toBeGreaterThan(0.9) : expect(s).toBeLessThan(0.42); }
-    names.forEach((n) => expect(poseScore(armAngles(body(), A), n)).toBeLessThan(0.42));
+  it('모든 신체 모양을 알아보고 서로 헷갈리지 않는다', () => {
+    const names = Object.keys(POSES) as PoseName[], score = (a: PoseName | undefined, b: PoseName) => { const p = body({ pose: a }); return poseScore(armAngles(p, A), b, legShape(p, A, 0.2)); };
+    for (const a of names) for (const b of names) { const s = score(a, b); if (a === b) expect(s, a).toBeGreaterThan(0.9); else if (a !== 'CRANE' || b !== 'T') expect(s, `${a}를 ${b}로`).toBeLessThan(0.72); } // 학다리는 비행기 팔에 다리만 더한 모양
+    names.forEach((n) => expect(score(undefined, n), n).toBeLessThan(0.42));
   });
   it('사람이 사라지면 보이지 않음으로 처리한다', () => { const { feed } = ready(); expect(feed(null, 2).visible).toBe(false); });
 

@@ -3,8 +3,8 @@ import '@fontsource/black-han-sans/korean-400.css'; import '@fontsource/black-ha
 import './style.css';
 import { Avatar } from './avatar';
 import * as audio from './audio';
-import { ACTION, LEVELS, applyVerdict, buildCourse, judge, newTally, stars, type Action, type Obstacle, type Pace, type Verdict } from './course';
-import { MotionTracker, newState, POSES, T, type Lane, type PoseName } from './motion';
+import { ACTION, LEVELS, SPRINT, applyVerdict, buildCourse, judge, poseDeck, newTally, stars, type Action, type Obstacle, type Pace, type Verdict } from './course';
+import { flipArms, MotionTracker, newState, POSES, T, zeroPoses, type PoseDef, type Lane, type PoseName } from './motion';
 import { PoseCamera } from './pose';
 import { drawPoseFigure, Kit, World, type ViewMode } from './world';
 
@@ -22,18 +22,19 @@ let pending: { ob: Obstacle; tc: number }[] = [], nextOb = 0, cueFor = -1, jumpT
 let primary: (() => void) | null = null, countTimer = 0, startCounts = { jumps: 0, squats: 0, steps: 0, punches: 0 };
 let frames = { t: 0, n: 0, fps: 0 };
 
-const LABEL: Record<Action, [string, string]> = { jump: ['점프!', '#2f6bff'], duck: ['앉아!', '#a63df5'], left: ['왼쪽!', '#e0357f'], right: ['오른쪽!', '#0f9d6b'], pose: ['포즈!', '#e58a00'], punch: ['펀치!', '#ff5a3c'] };
-const POSE_LABEL: Record<PoseName, string> = { Y: '만세!', T: '양팔 옆!', FLEX: '알통!', DISCO: '사선!' };
+const LABEL: Record<Action, [string, string]> = { jump: ['점프!', '#2f6bff'], duck: ['앉아!', '#a63df5'], left: ['왼쪽!', '#e0357f'], right: ['오른쪽!', '#0f9d6b'], pose: ['포즈!', '#e58a00'], punch: ['펀치!', '#ff5a3c'], run: ['뛰어!', '#d9480f'] };
+const nextPose = poseDeck();
 
 // ---------- 동작 그림 ----------
-function icon(a: Action | 'run', color = '#1c2250', pose: PoseName = 'Y') {
+function icon(a: Action, color = '#1c2250', pose: PoseName = 'Y', flip = false) {
   const P: Record<string, string> = {
     run: 'M52 34L46 58M46 58L60 70L52 88M46 58L36 74L20 72M51 38L64 50L74 42M51 38L38 46L32 58', jump: 'M50 32V54M50 54L34 62L40 78M50 54L66 62L60 78M50 37L32 24M50 37L68 24M26 92H74',
     duck: 'M50 48V68M50 68L30 66L34 88M50 68L70 66L66 88M50 53L34 60M50 53L66 60', left: 'M84 50H22M44 26L20 50L44 74', right: 'M16 50H78M56 26L80 50L56 74', punch: 'M40 36L36 60M36 60L48 74L46 90M36 60L26 74L16 88M40 40L76 38M40 41L52 54L58 46',
   };
   if (a === 'pose') {
-    const [ru, rf, lu, lf] = POSES[pose]; const arm = (k: number, u: number, f: number) => { const x = 50 + k * (6 + Math.cos(u / 57.3) * 16), y = 38 - Math.sin(u / 57.3) * 16; return `M${50 + k * 4} 38L${x} ${y}L${x + k * Math.cos(f / 57.3) * 16} ${y - Math.sin(f / 57.3) * 16}`; };
-    P.pose = `M50 36V60M50 60L38 88M50 60L62 88${arm(1, ru, rf)}${arm(-1, lu, lf)}`;
+    const d: PoseDef = POSES[pose], [ru, rf, lu, lf] = flip ? flipArms(d.arms) : d.arms, k0 = flip ? -1 : 1;
+    const legs = d.legs === 'wide' ? 'M50 60L26 88M50 60L74 88' : d.legs === 'up' ? `M50 60V90M50 60L${50 + k0 * 20} 62L${50 + k0 * 14} 78` : 'M50 60L38 88M50 60L62 88'; const arm = (k: number, u: number, f: number) => { const x = 50 + k * (6 + Math.cos(u / 57.3) * 16), y = 38 - Math.sin(u / 57.3) * 16; return `M${50 + k * 4} 38L${x} ${y}L${x + k * Math.cos(f / 57.3) * 16} ${y - Math.sin(f / 57.3) * 16}`; };
+    P.pose = `M50 36V60${legs}${arm(1, ru, rf)}${arm(-1, lu, lf)}`;
   }
   const head: Record<string, [number, number]> = { run: [55, 22], jump: [50, 20], duck: [50, 36], punch: [43, 24], pose: [50, 24] }, h = head[a];
   return `<svg viewBox="0 0 100 100" aria-hidden="true"><path d="${P[a]}" fill="none" stroke="${color}" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>${h ? `<circle cx="${h[0]}" cy="${h[1]}" r="9.5" fill="${color}"/>` : ''}</svg>`;
@@ -101,22 +102,22 @@ async function listCameras() {
 
 function intro(i: number) {
   mode = 'intro'; level = i; const lv = LEVELS[i]; hudOn(false); world.setTheme(lv.theme); world.setCourse([]); dist = 0;
-  const acts = [...new Set(lv.kinds.map((k) => ACTION[k]))], fresh = new Set(i ? lv.fresh.map((k) => ACTION[k]) : []);
-  const before = new Set(LEVELS.slice(0, i).flatMap((l) => l.kinds.map((k) => ACTION[k])));
-  const keyName: Record<Action, string> = { jump: '↑', duck: '↓', left: '←', right: '→', pose: 'D', punch: 'F' };
-  const name: Record<Action, string> = { jump: '점프', duck: '앉기', left: '왼쪽으로', right: '오른쪽으로', pose: '모양 따라 하기', punch: '펀치' };
-  screen(`<section class="panel"><h2>${i + 1}단계 ${lv.name}</h2><p>${lv.sub}. 제자리에서 계속 뛰면 점수를 더 받아요.</p>
-    <div class="moves"><div class="move">${icon('run')}제자리 뛰기</div>${acts.map((a) => `<div class="move ${fresh.has(a) && !before.has(a) ? 'new' : ''}">${icon(a)}${name[a]}${input === 'keys' ? ` (${keyName[a]})` : ''}</div>`).join('')}</div>
+  const acts: Action[] = ['run', ...new Set(lv.kinds.map((k) => ACTION[k]))], fresh = new Set(i ? lv.fresh.map((k) => ACTION[k]) : []);
+  const before = new Set<Action>(LEVELS.slice(0, i).flatMap((l) => l.kinds.map((k) => ACTION[k])));
+  const keyName: Record<Action, string> = { run: '스페이스 연타', jump: '↑', duck: '↓', left: '←', right: '→', pose: 'D', punch: 'F' };
+  const name: Record<Action, string> = { run: '제자리 뛰기', jump: '점프', duck: '앉기', left: '왼쪽으로', right: '오른쪽으로', pose: '모양 따라 하기', punch: '펀치' };
+  screen(`<section class="panel"><h2>${i + 1}단계 ${lv.name}</h2><p>${lv.sub}. 화살표 길에서는 제자리에서 힘껏 뛰어요.</p>
+    <div class="moves">${acts.map((a) => `<div class="move ${fresh.has(a) && !before.has(a) ? 'new' : ''}">${icon(a)}${name[a]}${input === 'keys' ? ` (${keyName[a]})` : ''}</div>`).join('')}</div>
     <div class="row"><button class="btn main" data-go>출발</button><button class="btn" id="home">처음으로</button></div>
     ${input === 'cam' ? '<p class="hint">양손을 번쩍 들고 잠깐 기다려도 출발합니다.</p>' : ''}</section>`, true, () => play(i));
   $('#home').onclick = () => { cam.stop(); title(); };
 }
 
 function play(i: number) {
-  level = i; const lv = LEVELS[i]; course = buildCourse(lv, pace, (Math.random() * 1e9) | 0); tally = newTally(); dist = 0; clock = 0; nextOb = 0; pending = []; cueFor = -1;
+  level = i; const lv = LEVELS[i]; course = buildCourse(lv, pace, (Math.random() * 1e9) | 0, nextPose); tally = newTally(); dist = 0; clock = 0; nextOb = 0; pending = []; cueFor = -1;
   const s = tracker.state; startCounts = { jumps: s.jumps, squats: s.squats, steps: s.steps, punches: s.punches };
   world.setTheme(lv.theme); world.setCourse(course.obstacles); screen(''); hudOn(true); $('#stage').textContent = `${i + 1}단계`; drawScore();
-  countdown(() => audio.startMusic(126 + i * 7));
+  countdown(() => audio.startMusic(i));
 }
 function countdown(then?: () => void) {
   mode = 'count'; let n = 3; clearInterval(countTimer);
@@ -126,7 +127,7 @@ function countdown(then?: () => void) {
 function pause(msg = '잠깐 쉬는 중') {
   if (mode !== 'play' && mode !== 'count') return;
   clearInterval(countTimer); $('#count').textContent = ''; mode = 'paused'; audio.stopMusic();
-  const go = () => { screen(''); countdown(() => audio.startMusic(126 + level * 7)); };
+  const go = () => { screen(''); countdown(() => audio.startMusic(level)); };
   screen(`<section class="panel" style="max-width:560px"><h2>${msg}</h2><p>${input === 'cam' ? '준비되면 양손을 번쩍 들거나 단추를 눌러 주세요.' : '준비되면 단추를 누르거나 스페이스 키를 눌러 주세요.'}</p><div class="row" style="margin-top:22px"><button class="btn main" data-go>이어서 하기</button><button class="btn" id="home">그만하기</button></div></section>`, true, go);
   $('#home').onclick = () => { cam.stop(); title(); };
 }
@@ -170,6 +171,7 @@ addEventListener('keydown', (e) => {
   const s = tracker.state, now = performance.now();
   if (e.code === 'ArrowUp' && !s.airborne) { s.airborne = true; s.jumpAt = now; s.jumps++; }
   if (e.code === 'ArrowDown') s.squats++;
+  if (e.code === 'Space') { e.preventDefault(); s.steps++; s.stepAt = now; s.stepSide = s.stepSide === 'R' ? 'L' : 'R'; }
   if (e.code === 'KeyF') { s.punchAt = now; s.punchSide = s.punchSide === 'R' ? 'L' : 'R'; s.punches++; }
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
@@ -178,7 +180,7 @@ function keyMotion(now: number) {
   const s = tracker.state; s.t = now; s.visible = true;
   if (s.airborne && now - s.jumpAt > 520) s.airborne = false;
   s.duck = keys.has('ArrowDown'); s.lane = ((keys.has('ArrowRight') ? 1 : 0) - (keys.has('ArrowLeft') ? 1 : 0)) as Lane; s.offset = s.lane; s.run = 0.4;
-  const v = keys.has('KeyD') ? 1 : 0; s.poses = { Y: v, T: v, FLEX: v, DISCO: v }; tracker.record();
+  s.poses = zeroPoses(keys.has('KeyD') ? 1 : 0); tracker.record();
 }
 
 // ---------- 거울 화면 ----------
@@ -250,16 +252,20 @@ function frame(now: number) {
   const off = Math.sign(st.offset) * Math.max(0, Math.abs(st.offset) - T.dead); // 가운데 근처의 작은 흔들림은 무시
   const targetX = Math.max(-2.1, Math.min(2.1, off * 2.6)); px += ((mode === 'play' || mode === 'count' ? targetX : 0) - px) * (1 - Math.exp(-dt * 14));
   const menu = ['title', 'setup', 'intro', 'result', 'final'].includes(mode), moving = mode === 'play';
-  avatar.update({ world: input === 'cam' && mode !== 'title' && mode !== 'setup' ? cam.world : null, run: st.run, airborne: st.airborne || jumpT >= 0, duck: st.duck, jumpY, dt, keys: input === 'keys', punch: st.punchAt, punchSide: st.punchSide, running: moving || mode === 'title', cadence: st.cadence, stepAt: st.stepAt, stepSide: st.stepSide, armPose: input === 'keys' && keys.has('KeyD') ? POSES[upcoming()?.pose ?? 'Y'] : null });
+  avatar.update({ world: input === 'cam' && mode !== 'title' && mode !== 'setup' ? cam.world : null, run: st.run, airborne: st.airborne || jumpT >= 0, duck: st.duck, jumpY, dt, keys: input === 'keys', punch: st.punchAt, punchSide: st.punchSide, running: moving || mode === 'title', cadence: st.cadence, stepAt: st.stepAt, stepSide: st.stepSide, armPose: input === 'keys' && keys.has('KeyD') ? keyArms() : null });
   avatar.group.position.y = 0.02;
   if (view === 'me' && input === 'cam') world.updateMe(cam.cutout, tracker.base, cam.aspect, px, st.offset, Math.max(0, jumpY - st.rise * 0.56));
   world.update({ dist, dt: mode === 'paused' ? 0 : dt, time: now / 1000, px, jumpY, bodyH: view === 'fps' ? (st.duck ? 0.25 : 0.85) : avatar.height, view, speed: moving ? course.speed : 0, menu });
 }
+const keyArms = () => { const o = upcoming(), a = POSES[o?.pose ?? 'Y'].arms; return o?.flip ? flipArms(a) : a; };
 const upcoming = () => course.obstacles.find((o) => !o.verdict && o.d > dist - 1);
 
+let lastSteps = 0;
 function stepCourse(now: number) {
-  const sp = course.speed;
-  while (nextOb < course.obstacles.length && course.obstacles[nextOb].d - dist < sp * 1.0) { const ob = course.obstacles[nextOb++]; pending.push({ ob, tc: now + ((ob.d - dist) / sp) * 1000 }); }
+  const sp = course.speed, stepped = tracker.state.steps - lastSteps; lastSteps = tracker.state.steps;
+  const zone = course.obstacles.find((o) => o.kind === 'sprint' && !o.verdict && dist >= o.start! && dist <= o.d);
+  if (zone && stepped > 0) { zone.count = Math.min(SPRINT.perfect, zone.count! + stepped); audio.sfx.step(zone.count); }
+  while (nextOb < course.obstacles.length && (course.obstacles[nextOb].start ?? course.obstacles[nextOb].d) - dist < sp * 1.0) { const ob = course.obstacles[nextOb++]; pending.push({ ob, tc: now + ((ob.d - dist) / sp) * 1000 }); }
   for (const p of pending) {
     p.tc = p.ob.d > dist ? now + ((p.ob.d - dist) / sp) * 1000 : p.tc; // 프레임이 밀려도 통과 시각을 정확히
     const v = judge(p.ob, p.tc, now, tracker.history, tracker.state.punchAt);
@@ -267,8 +273,9 @@ function stepCourse(now: number) {
   }
   pending = pending.filter((p) => !p.ob.verdict);
   const up = upcoming(), cue = $('#cue');
-  if (up && up.d - dist < sp * 1.75) {
-    if (cueFor !== up.id) { cueFor = up.id; const a = ACTION[up.kind], [t, c] = LABEL[a]; cue.innerHTML = icon(a, '#fff', up.pose) + (up.pose ? POSE_LABEL[up.pose] : t); cue.style.background = c; cue.className = 'on'; audio.sfx.cue(); }
+  if (up && (up.start ?? up.d) - dist < sp * 1.75) {
+    if (cueFor !== up.id) { cueFor = up.id; const a = ACTION[up.kind], [t, c] = LABEL[a]; cue.innerHTML = icon(a, '#fff', up.pose, up.flip) + (up.pose ? POSES[up.pose].label : a === 'run' ? `${t}<div class="dots">${'<i></i>'.repeat(SPRINT.perfect)}</div>` : t); cue.style.background = c; cue.className = 'on'; audio.sfx.cue(); }
+    if (up.kind === 'sprint') cue.querySelectorAll('.dots i').forEach((d, i) => d.classList.toggle('on', i < up.count!));
   } else if (cue.className) cue.className = '';
   const p = Math.min(1, dist / course.length) * 100; $('#fill').style.width = `${p}%`; $('#runner').style.left = `${p}%`; $('#run b').style.width = `${tracker.state.run * 100}%`;
   if (dist >= course.length) finishLevel();
@@ -282,7 +289,7 @@ function settle(ob: Obstacle, v: Verdict) {
 }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
-if (import.meta.env.DEV) Object.assign(window, { __game: { cam, tracker, get mode() { return mode; }, get dist() { return dist; }, set dist(v) { dist = v; }, get course() { return course; }, get tally() { return tally; }, get px() { return px; }, intro, play, title, setView, get world() { return world; } } });
+if (import.meta.env.DEV) Object.assign(window, { __game: { audio, cam, tracker, get mode() { return mode; }, get dist() { return dist; }, set dist(v) { dist = v; }, get course() { return course; }, get tally() { return tally; }, get px() { return px; }, intro, play, title, setView, get world() { return world; } } });
 
 (async () => {
   try {

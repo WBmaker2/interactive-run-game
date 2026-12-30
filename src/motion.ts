@@ -1,11 +1,34 @@
 /** 웹캠 관절 좌표 → 게임 동작(점프·앉기·좌우·달리기·펀치·포즈). 화면과 무관한 순수 로직입니다. */
 export interface Pt { x: number; y: number; z: number; visibility?: number }
 export type Lane = -1 | 0 | 1;
-export type PoseName = 'Y' | 'T' | 'FLEX' | 'DISCO';
-/** [오른팔 위, 오른팔 아래, 왼팔 위, 왼팔 아래] 각도. 바깥쪽 수평 = 0°, 위 = 90° */
-export const POSES: Record<PoseName, [number, number, number, number]> = {
-  Y: [60, 66, 60, 66], T: [0, 0, 0, 0], FLEX: [0, 90, 0, 90], DISCO: [50, 50, -50, -50],
-};
+export type Arms = [number, number, number, number];
+/**
+ * 신체 모양. arms = [오른팔 위, 오른팔 아래, 왼팔 위, 왼팔 아래] 각도이고 바깥쪽 수평 = 0°, 위 = 90°, 안쪽 = 180° 입니다.
+ * legs: wide = 다리 벌리기, up = 한쪽 무릎 들기 (다리가 화면에 보일 때만 봅니다)
+ */
+export interface PoseDef { label: string; arms: Arms; legs?: 'wide' | 'up' }
+const def = <K extends string>(d: Record<K, PoseDef>) => d;
+export const POSES = def({
+  Y: { label: '만세!', arms: [60, 66, 60, 66] },
+  T: { label: '비행기!', arms: [0, 0, 0, 0] },
+  FLEX: { label: '알통!', arms: [0, 90, 0, 90] },
+  DISCO: { label: '디스코!', arms: [50, 50, -50, -50] },
+  ONEUP: { label: '저요!', arms: [82, 88, -80, -80] },
+  CIRCLE: { label: '동그라미!', arms: [42, 128, 42, 128] },
+  HIPS: { label: '허리에 손!', arms: [-42, -138, -42, -138] },
+  SCARECROW: { label: '허수아비!', arms: [0, -90, 0, -90] },
+  EGYPT: { label: '이집트!', arms: [0, 90, 0, -90] },
+  PENGUIN: { label: '펭귄!', arms: [-42, -38, -42, -38] },
+  SIGN: { label: '한 팔 옆!', arms: [0, 0, -80, -80] },
+  TEAPOT: { label: '주전자!', arms: [20, 75, -42, -138] },
+  STAR: { label: '별!', arms: [35, 35, 35, 35], legs: 'wide' },
+  CRANE: { label: '학다리!', arms: [0, 0, 0, 0], legs: 'up' },
+  HERO: { label: '영웅!', arms: [82, 88, -42, -138], legs: 'wide' },
+});
+export type PoseName = keyof typeof POSES;
+export const POSE_NAMES = Object.keys(POSES) as PoseName[];
+export const zeroPoses = (v = 0) => Object.fromEntries(POSE_NAMES.map((n) => [n, v])) as Record<PoseName, number>;
+export const flipArms = (a: Arms): Arms => [a[2], a[3], a[0], a[1]];
 export interface Sample {
   t: number; airborne: boolean; duck: boolean; lane: Lane; offset: number;
   poses: Record<PoseName, number>;
@@ -30,7 +53,7 @@ export interface Base { x: number; sh: number; hip: number; torso: number; foot:
 export function newState(): MotionState {
   return {
     t: 0, visible: false, airborne: false, duck: false, lane: 0, offset: 0, rise: 0, run: 0,
-    poses: { Y: 0, T: 0, FLEX: 0, DISCO: 0 }, steps: 0, jumps: 0, squats: 0, punches: 0,
+    poses: zeroPoses(), steps: 0, jumps: 0, squats: 0, punches: 0,
     stepAt: -1e9, stepSide: 'R', cadence: 0, jumpAt: -1e9, punchAt: -1e9, punchSide: 'R',
   };
 }
@@ -51,18 +74,25 @@ function readBody(lm: Pt[], aspect: number): Body {
 }
 
 /** 팔 각도(정면 기준). 본인 오른팔/왼팔 모두 바깥쪽이 0° */
-export function armAngles(lm: Pt[], aspect: number): [number, number, number, number] {
+export function armAngles(lm: Pt[], aspect: number): Arms {
   const a = (i: number, j: number, side: 1 | -1) => Math.atan2(lm[i].y - lm[j].y, side * (lm[i].x - lm[j].x) * aspect) * deg;
   return [a(I.shR, I.elR, 1), a(I.elR, I.wrR, 1), a(I.shL, I.elL, -1), a(I.elL, I.wrL, -1)];
 }
-export function poseScore(angles: number[], pose: PoseName): number {
+/** 다리 모양: 발 사이 너비와 무릎 높이 차이(몸통 길이 기준). 다리가 안 보이면 null */
+export function legShape(lm: Pt[], aspect: number, torso: number) {
+  if (![I.knL, I.knR, I.anL, I.anR].every((i) => vis(lm[i]) && lm[i].y < 1.02)) return null;
+  return { spread: (Math.abs(lm[I.anL].x - lm[I.anR].x) * aspect) / torso, lift: Math.abs(lm[I.knL].y - lm[I.knR].y) / torso };
+}
+export function poseScore(angles: number[], pose: PoseName, legs: { spread: number; lift: number } | null = null): number {
   const fit = (target: number[]) => {
     const each = target.map((v, i) => clamp(1 - (angDiff(angles[i], v) - 14) / 38, 0, 1));
     return (each.reduce((s, v) => s + v, 0) / 4) * (0.5 + 0.5 * Math.min(...each));
   };
-  const p = POSES[pose];
-  // 디스코 포즈는 어느 팔을 들어도 인정합니다.
-  return pose === 'DISCO' ? Math.max(fit(p), fit([p[2], p[3], p[0], p[1]])) : fit(p);
+  const p: PoseDef = POSES[pose];
+  const arms = Math.max(fit(p.arms), fit(flipArms(p.arms))); // 좌우를 바꿔 해도 인정합니다.
+  if (!p.legs || !legs) return arms;
+  const leg = p.legs === 'wide' ? clamp((legs.spread - 0.55) / 0.35, 0, 1) : clamp((legs.lift - 0.08) / 0.17, 0, 1);
+  return arms * (0.5 + 0.5 * leg);
 }
 
 export class MotionTracker {
@@ -136,8 +166,9 @@ export class MotionTracker {
     this.updatePunch(lm, world, t, st);
     const ang = armAngles(lm, aspect);
     const armsOk = [I.elL, I.elR, I.wrL, I.wrR].every((i) => (lm[i].visibility ?? 1) > 0.3);
-    st.poses = { Y: 0, T: 0, FLEX: 0, DISCO: 0 };
-    if (armsOk) for (const p of Object.keys(POSES) as PoseName[]) st.poses[p] = poseScore(ang, p);
+    st.poses = zeroPoses();
+    const legs = legShape(lm, aspect, base.torso);
+    if (armsOk) for (const p of POSE_NAMES) st.poses[p] = poseScore(ang, p, legs);
     st.t = t;
     this.record();
     return st;
@@ -188,7 +219,7 @@ export class MotionTracker {
     }
     this.stepTimes = this.stepTimes.filter((x) => t - x < 1600);
     const target = clamp(this.stepTimes.length / 1.6 / 2.4, 0, 1);
-    st.cadence = (this.stepTimes.length / 1.6) * (s.legs ? 1 : 2);
+    st.cadence = this.stepTimes.length / 1.6;
     st.run += (target - st.run) * (1 - Math.exp(-dt * 4));
   }
 
