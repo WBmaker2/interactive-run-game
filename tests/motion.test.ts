@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest';
+import { MotionTracker, POSES, poseScore, armAngles, type PoseName, type Pt } from '../src/motion';
+const A = 4 / 3;
+/** 간단한 사람 모형. dx 는 본인 오른쪽(+), dy 는 위(+), 단위는 몸통 길이 */
+function body(o: { dx?: number; dy?: number; squat?: number; pose?: PoseName; upperOnly?: boolean; knee?: number; zoom?: number } = {}): Pt[] {
+  const T = 0.2, cx = 0.5 - ((o.dx ?? 0) * T) / A, sh = 0.35 - (o.dy ?? 0) * T + (o.squat ?? 0) * T, hip = sh + T, p: Pt[] = Array.from({ length: 33 }, () => ({ x: cx, y: 0.2, z: 0, visibility: 1 }));
+  const put = (i: number, side: number, x: number, y: number) => { p[i] = { x: cx - (side * x * T) / A, y, z: 0, visibility: 1 }; }; // 본인 오른쪽 = 영상 왼쪽
+  const a = o.pose ? POSES[o.pose] : [-80, -80, -80, -80];
+  for (const [s, S, E, W, H, K, N, u, f] of [[1, 12, 14, 16, 24, 26, 28, a[0], a[1]], [-1, 11, 13, 15, 23, 25, 27, a[2], a[3]]]) {
+    put(S, s, 0.35, sh); const ex = 0.35 + Math.cos(u / 57.3) * 0.55, ey = sh - Math.sin(u / 57.3) * 0.55 * T;
+    put(E, s, ex, ey); put(W, s, ex + Math.cos(f / 57.3) * 0.5, ey - Math.sin(f / 57.3) * 0.5 * T);
+    put(H, s, 0.2, hip); put(K, s, 0.2, hip + 0.16 + (s > 0 ? o.knee ?? 0 : 0) * T); put(N, s, 0.2, hip + 0.32);
+  }
+  if (o.zoom) for (const q of p) { q.x = 0.5 + (q.x - 0.5) * o.zoom; q.y = 0.6 + (q.y - 0.6) * o.zoom; }
+  if (o.upperOnly) for (let i = 23; i < 33; i++) p[i].visibility = 0.05;
+  return p;
+}
+function ready(o = {}) { const m = new MotionTracker(); let t = 0, p = 0; while (p < 1 && t < 5000) { p = m.calibrate(body(o), A, t); t += 33; } expect(m.base).toBeTruthy(); const feed = (b: Pt[] | null, n: number) => { for (let i = 0; i < n; i++) { m.update(b, b, A, t); t += 33; } return m.state; }; feed(body(o), 5); return { m, feed }; }
+
+describe('동작 인식', () => {
+  it('점프와 앉기를 구분하고 한 번씩만 센다', () => {
+    const { feed } = ready();
+    expect(feed(body({ dy: 0.5 }), 6).airborne).toBe(true); feed(body(), 10);
+    expect(feed(body({ squat: 0.7 }), 10)).toMatchObject({ duck: true, airborne: false });
+    expect(feed(body(), 10)).toMatchObject({ duck: false, jumps: 1, squats: 1 });
+  });
+  it('뛰면서 몸이 살짝 흔들리는 정도는 점프가 아니다', () => { const { m, feed } = ready(); for (let i = 0; i < 30; i++) feed(body({ dy: i % 2 ? 0.1 : 0 }), 4); expect(m.state.jumps).toBe(0); });
+  it('본인 기준 좌우를 맞게 읽는다', () => { const { feed } = ready(); expect(feed(body({ dx: 0.8 }), 10).lane).toBe(1); expect(feed(body(), 10).lane).toBe(0); expect(feed(body({ dx: -0.8 }), 10).lane).toBe(-1); });
+  it('상반신만 보여도 점프·앉기가 된다', () => { const { feed } = ready({ upperOnly: true }); expect(feed(body({ dy: 0.5, upperOnly: true }), 6).airborne).toBe(true); feed(body({ upperOnly: true }), 10); expect(feed(body({ squat: 0.7, upperOnly: true }), 10).duck).toBe(true); });
+  it('제자리 뛰기를 센다', () => { const { m, feed } = ready(); for (let i = 0; i < 12; i++) feed(body({ knee: i % 2 ? 0.3 : -0.3 }), 8); expect(m.state.steps).toBeGreaterThan(8); expect(m.state.run).toBeGreaterThan(0.6); });
+  it('네 가지 포즈를 서로 헷갈리지 않는다', () => {
+    const names = Object.keys(POSES) as PoseName[];
+    for (const a of names) for (const b of names) { const s = poseScore(armAngles(body({ pose: a }), A), b); a === b ? expect(s).toBeGreaterThan(0.9) : expect(s).toBeLessThan(0.42); }
+    names.forEach((n) => expect(poseScore(armAngles(body(), A), n)).toBeLessThan(0.42));
+  });
+  it('사람이 사라지면 보이지 않음으로 처리한다', () => { const { feed } = ready(); expect(feed(null, 2).visible).toBe(false); });
+
+  // 사용자가 실제로 겪은 문제 (2026-12-30)
+  for (const upperOnly of [false, true]) {
+    it(`준비 자세 뒤 카메라 쪽으로 다가와도 점프가 아니다 (상반신만=${upperOnly})`, () => {
+      const { m, feed } = ready({ upperOnly });
+      for (let i = 0; i <= 30; i++) feed(body({ upperOnly, zoom: 1 + i * 0.015 }), 1);
+      expect(feed(body({ upperOnly, zoom: 1.45 }), 60).airborne).toBe(false);
+      expect(m.state.jumps).toBe(0);
+      feed(body({ upperOnly, zoom: 1.45, dy: 0.5 }), 6); expect(m.state.jumps).toBe(1);
+    });
+    it(`힘차게 제자리 뛰기를 해도 점프가 아니다 (상반신만=${upperOnly})`, () => {
+      const { m, feed } = ready({ upperOnly });
+      for (let i = 0; i < 300; i++) { const k = Math.sin(i * 0.33); feed(shiftFeet(body({ upperOnly, dy: Math.abs(k) * 0.24, knee: k * 0.4 }), Math.abs(k) * 0.24), 1); }
+      expect(m.state.jumps).toBe(0);
+    });
+  }
+  it('공중 상태가 계속 이어지지 않는다', () => { const { feed } = ready(); expect(feed(body({ dy: 0.5 }), 45).airborne).toBe(false); });
+  it('앉았다 일어나는 것은 점프가 아니다', () => { const { m, feed } = ready(); feed(body({ squat: 0.7 }), 60); feed(body(), 30); expect(m.state.jumps).toBe(0); });
+  it('깊이 앉았다가 바로 뛰어오르는 점프는 인정한다', () => { const { m, feed } = ready(); feed(body({ squat: 0.5 }), 8); feed(body({ squat: 0.1 }), 2); feed(body({ dy: 0.45 }), 7); expect(m.state.jumps).toBe(1); });
+  it('뛰는 도중의 진짜 점프는 인정한다', () => {
+    const { m, feed } = ready();
+    for (let i = 0; i < 90; i++) { const k = Math.sin(i * 0.33); feed(shiftFeet(body({ dy: Math.abs(k) * 0.12, knee: k * 0.4 }), Math.abs(k) * 0.12), 1); }
+    feed(body({ dy: 0.45 }), 7); expect(m.state.jumps).toBe(1);
+  });
+  it('기준은 카메라 가운데이고, 치우쳐 서면 준비가 끝나지 않는다', () => {
+    const m = new MotionTracker(); let p = 0;
+    for (let t = 0; t < 4000; t += 33) p = Math.max(p, m.calibrate(body({ dx: 0.8 }), A, t));
+    expect(p).toBeLessThan(1); expect(m.base).toBeNull();
+    const r = ready({ dx: 0.2 }); expect(Math.abs(r.feed(body(), 10).offset)).toBeLessThan(0.02);
+  });
+});
+/** 뛸 때 몸은 오르내려도 디딘 발은 바닥에 있도록 발목을 되돌립니다. */
+function shiftFeet(p: Pt[], dy: number) { for (const i of [27, 28]) p[i].y += dy * 0.2; return p; }

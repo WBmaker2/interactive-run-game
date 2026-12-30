@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<!-- 카메라 영상과 사용 기록이 밖으로 나가지 않도록, 인식 모델을 받는 주소 외의 외부 연결을 막습니다. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' blob: data: ws://localhost:* https://storage.googleapis.com/mediapipe-models/" />
+<title>하늘길 달리기 | 웹캠으로 온몸 점프</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23FFD23F'/><path d='M13 25v-9H7l9-10 9 10h-6v9z' fill='%2327315F'/></svg>" />
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="hud" hidden>
+  <div id="bar"><i id="fill"></i><b id="runner"></b></div>
+  <div id="stage"></div>
+  <div id="score"><strong>0</strong><span id="combo"></span></div>
+  <div id="cue"></div>
+  <div id="pop"></div>
+  <div id="run"><span>달리기</span><i><b></b></i></div>
+</div>
+<figure id="mirror" hidden><canvas id="mir" width="480" height="360"></canvas><figcaption></figcaption></figure>
+<div id="count"></div>
+<main id="screen"></main>
+<nav id="tools"></nav>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
