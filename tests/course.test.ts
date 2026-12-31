@@ -30,6 +30,12 @@ describe('판정', () => {
     expect(judge(ob('hurdle'), tc, tc + 200, at(4200, 4400), NONE)).toBe('miss');
     expect(judge(ob('hurdle'), tc, tc + 50, at(4900, 5300), NONE)).toBeNull();
   });
+  it('이빨 문과 레이저는 지나는 순간에 제대로 앉아 있어야 한다', () => { // 2026-12-31 사용자 요청
+    for (const k of ['face', 'laser'] as const) {
+      const j = (low: boolean, end = 9e9) => judge(ob(k), tc, tc + 200, hist((t) => (t < end ? { duck: true, low } : {})), NONE);
+      expect(j(true)).toBe('perfect'); expect(j(false)).toBe('miss'); expect(j(true, 4850)).toBe('good'); expect(j(true, 4650)).toBe('miss');
+    }
+  });
   it('앉기에 점프하면 실패', () => expect(judge(ob('face'), tc, tc + 200, hist(() => ({ airborne: true })), NONE)).toBe('miss'));
   it('옆으로 피하기는 방향을 구분한다', () => {
     const h = hist(() => ({ lane: 1 }));
