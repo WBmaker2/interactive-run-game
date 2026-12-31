@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ACTION, LEVELS, applyVerdict, buildCourse, judge, newTally, poseDeck, SPRINT, stars, TILE, type Obstacle } from '../src/course';
+import { ACTION, LEVELS, applyVerdict, buildCourse, judge, newTally, poseDeck, SPRINT, stars, TILE, totals, winner, wins, type Obstacle } from '../src/course';
 import { POSE_NAMES, zeroPoses, type Sample } from '../src/motion';
 const zero = zeroPoses();
 const hist = (f: (t: number) => Partial<Sample>): Sample[] => Array.from({ length: 60 }, (_, i) => { const t = 4000 + i * 33; return { t, airborne: false, duck: false, lane: 0 as const, offset: 0, poses: zero, ...f(t) }; });
@@ -68,5 +68,13 @@ describe('미션 구성', () => {
   it('신체 모양은 모두 한 번씩 나오기 전에는 되풀이되지 않는다', () => {
     const next = poseDeck(), a = POSE_NAMES.map(next); expect(new Set(a).size).toBe(POSE_NAMES.length); expect(next()).not.toBe(a.at(-1));
     expect(POSE_NAMES.length).toBeGreaterThanOrEqual(12);
+  });
+});
+
+describe('2인 대결', () => {
+  it('단계 승패와 총점 승패를 따로 가린다 (이긴 단계가 적어도 총점이 높으면 이긴다)', () => {
+    const rounds: [number, number][] = [[500, 400], [500, 400], [500, 400], [0, 900], [300, 300]];
+    expect(rounds.map(winner)).toEqual([0, 0, 0, 1, null]); expect(wins(rounds)).toEqual([3, 1]);
+    expect(totals(rounds)).toEqual([1800, 2400]); expect(winner(totals(rounds))).toBe(1);
   });
 });

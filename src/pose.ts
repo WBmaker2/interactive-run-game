@@ -4,8 +4,37 @@ import { FilesetResolver, PoseLandmarker, type NormalizedLandmark, type Landmark
 const LOCAL = 'models/pose_landmarker_full.task';
 const REMOTE = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task';
 
-export class PoseCamera {
+/** 카메라 영상 하나. 2인 대결에서는 두 '눈'이 이 영상을 반씩 나누어 봅니다. */
+export class Camera {
   video = document.createElement('video');
+  private stream: MediaStream | null = null;
+  async open(deviceId?: string, testVideo?: string | null, wide = false) {
+    this.stop();
+    const v = this.video;
+    v.muted = true; v.playsInline = true;
+    if (testVideo) { v.src = testVideo; v.loop = true; }
+    else {
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { width: { ideal: wide ? 1280 : 640 }, height: { ideal: wide ? 720 : 480 }, frameRate: { ideal: 30 }, ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: 'user' }) },
+      });
+      v.srcObject = this.stream;
+    }
+    await v.play();
+  }
+  stop() { this.stream?.getTracks().forEach((t) => t.stop()); this.stream = null; this.video.srcObject = null; }
+  async devices() { return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'); }
+}
+/** 영상에서 볼 부분. 거울에 비친 모습을 기준으로 왼쪽/오른쪽입니다. */
+export type Part = 'full' | 'left' | 'right';
+
+/** 한 사람을 따라가며 관절을 읽습니다. */
+export class PoseEye {
+  part: Part = 'full';
+  private crop = document.createElement('canvas');
+  constructor(private cam: Camera) {}
+  /** 원본 영상에서 보는 구간(px). 거울에서 왼쪽 = 원본의 오른쪽 절반 */
+  get region() { const w = this.cam.video.videoWidth, h = this.cam.video.videoHeight; return this.part === 'full' ? { x: 0, w, h } : { x: this.part === 'left' ? w / 2 : 0, w: w / 2, h }; }
   landmarks: NormalizedLandmark[] | null = null;
   world: Landmark[] | null = null;
   /** 거울 방향으로 뒤집은, 배경이 투명한 내 모습 */
@@ -15,14 +44,14 @@ export class PoseCamera {
   private lm: PoseLandmarker | null = null;
   private masks = false;
   private lastTime = -1;
-  private stream: MediaStream | null = null;
   private glCanvas = document.createElement('canvas');
-  private painter: MaskPainter | null = null;
+  private painter: MaskPainter | null = null; private source: CanvasImageSource = this.crop;
   private maskCanvas = document.createElement('canvas');
   private body = document.createElement('canvas');
 
-  get aspect() { return (this.video.videoWidth || 4) / (this.video.videoHeight || 3); }
-  get ready() { return !!this.lm && this.video.readyState >= 2; }
+  get aspect() { const r = this.region; return r.h ? r.w / r.h : 4 / 3; }
+  get ready() { return !!this.lm && this.cam.video.readyState >= 2; }
+  reset() { this.landmarks = this.world = null; }
 
   async loadModel() {
     if (this.lm) return;
@@ -36,23 +65,6 @@ export class PoseCamera {
     this.lm = await make('GPU').catch(() => make('CPU'));
   }
 
-  async open(deviceId?: string, testVideo?: string | null) {
-    this.stop();
-    const v = this.video;
-    v.muted = true; v.playsInline = true;
-    if (testVideo) { v.src = testVideo; v.loop = true; }
-    else {
-      this.stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 }, ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: 'user' }) },
-      });
-      v.srcObject = this.stream;
-    }
-    await v.play();
-  }
-  stop() { this.stream?.getTracks().forEach((t) => t.stop()); this.stream = null; this.video.srcObject = null; this.landmarks = null; }
-  async devices() { return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'); }
-
   async setMasks(on: boolean) {
     if (on === this.masks) return;
     this.masks = on;
@@ -61,10 +73,18 @@ export class PoseCamera {
 
   /** 새 카메라 프레임이 있으면 분석하고 true 를 돌려줍니다. */
   detect(now: number): boolean {
-    if (!this.lm || !this.ready || this.video.currentTime === this.lastTime) return false;
-    this.lastTime = this.video.currentTime;
-    const t0 = performance.now();
-    this.lm.detectForVideo(this.video, now, (r) => {
+    const v = this.cam.video;
+    if (!this.lm || !this.ready || v.currentTime === this.lastTime) return false;
+    this.lastTime = v.currentTime;
+    const t0 = performance.now(), r = this.region;
+    let src: HTMLVideoElement | HTMLCanvasElement = v;
+    if (this.part !== 'full') { // 자기 칸만 잘라서 보므로 옆 사람과 뒤바뀌지 않습니다.
+      const c = src = this.crop, h = Math.min(480, r.h), w = Math.round((r.w / r.h) * h);
+      if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+      c.getContext('2d')!.drawImage(v, r.x, 0, r.w, r.h, 0, 0, w, h);
+    }
+    this.source = src;
+    this.lm.detectForVideo(src, now, (r) => {
       this.landmarks = r.landmarks[0] ?? null;
       this.world = r.worldLandmarks[0] ?? null;
       const m = r.segmentationMasks?.[0];
@@ -90,7 +110,7 @@ export class PoseCamera {
     }
     const bg = b.getContext('2d')!;
     bg.save(); bg.clearRect(0, 0, w, h); bg.translate(w, 0); bg.scale(-1, 1);
-    bg.drawImage(mc, 0, 0); bg.globalCompositeOperation = 'source-in'; bg.drawImage(this.video, 0, 0, w, h); bg.restore();
+    bg.drawImage(mc, 0, 0); bg.globalCompositeOperation = 'source-in'; bg.drawImage(this.source, 0, 0, w, h); bg.restore();
     // 스티커처럼 흰 테두리를 둘러 3D 배경 위에서도 또렷하게
     g.globalCompositeOperation = 'source-in'; g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.globalCompositeOperation = 'source-over';
     const cg = c.getContext('2d')!;

@@ -114,3 +114,10 @@ export function stars(t: Tally): number {
   const acc = n ? (t.perfect + t.good * 0.7) / n : 0;
   return acc >= 0.88 ? 3 : acc >= 0.6 ? 2 : acc >= 0.25 ? 1 : 0;
 }
+
+/** 2인 대결 승패: 0 = 왼쪽 선수, 1 = 오른쪽 선수, null = 무승부 */
+export type Winner = 0 | 1 | null;
+export type Round = [number, number];
+export const winner = ([a, b]: Round): Winner => (a === b ? null : a > b ? 0 : 1);
+export const totals = (rounds: Round[]): Round => rounds.reduce<Round>((t, r) => [t[0] + r[0], t[1] + r[1]], [0, 0]);
+export const wins = (rounds: Round[]): Round => [rounds.filter((r) => winner(r) === 0).length, rounds.filter((r) => winner(r) === 1).length];

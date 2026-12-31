@@ -18,10 +18,15 @@ export class Avatar {
   private mesh = {} as Record<Bone, THREE.Object3D>;
   private phase = 0; private real = 0; private crouch = 0; private lastStep = -1e9;
 
-  constructor(kit: Kit) {
+  /** paint: 재질 이름별 색(선수 구분용) */
+  constructor(kit: Kit, paint: Record<string, number> = {}) {
     for (const b of Object.keys(PARTS) as Bone[]) {
       const m = kit.clone(PARTS[b]);
-      m.traverse((o) => { o.castShadow = true; });
+      m.traverse((o) => {
+        o.castShadow = true; const h = o as THREE.Mesh; if (!h.isMesh) return;
+        const dye = (x: THREE.Material) => { if (paint[x.name] === undefined) return x; const c = x.clone() as THREE.MeshStandardMaterial; c.color.set(paint[x.name]); return c; };
+        h.material = Array.isArray(h.material) ? h.material.map(dye) : dye(h.material);
+      });
       this.mesh[b] = m; this.group.add(m);
       this.dir[b] = (b === 'torso' || b === 'head' ? UP : DOWN).clone();
     }

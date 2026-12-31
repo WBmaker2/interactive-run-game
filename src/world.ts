@@ -4,6 +4,10 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { flipArms, POSES, type PoseDef, type PoseName } from './motion';
 import { TILE, rng, type Obstacle, type Verdict } from './course';
 
+export function createRenderer(canvas: HTMLCanvasElement) {
+  const r = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  r.setPixelRatio(Math.min(devicePixelRatio, 1.75)); r.shadowMap.enabled = true; return r;
+}
 export type ViewMode = 'avatar' | 'me' | 'fps';
 export class Kit {
   private src = new Map<string, THREE.Object3D>();
@@ -49,7 +53,7 @@ interface Placed { ob: Obstacle; node: THREE.Object3D; vel: THREE.Vector3 | null
 export class World {
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(62, 1, 0.1, 420);
-  renderer: THREE.WebGLRenderer;
+  private area = { x: 0, w: 1, h: 1 };
   player = new THREE.Group();
   me: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   private meTex: THREE.CanvasTexture | null = null;
@@ -63,9 +67,7 @@ export class World {
   private shadow: THREE.Mesh; private theme = THEMES[0]; private shake = 0; private poseTex = new Map<string, THREE.Texture>();
   private m4 = new THREE.Matrix4(); private q = new THREE.Quaternion(); private lineSeed: { x: number; y: number; z: number }[] = [];
 
-  constructor(canvas: HTMLCanvasElement, private kit: Kit) {
-    const r = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    r.setPixelRatio(Math.min(devicePixelRatio, 1.75)); r.shadowMap.enabled = true;
+  constructor(private renderer: THREE.WebGLRenderer, private kit: Kit) {
     this.scene.fog = new THREE.Fog(0xffffff, 45, 165);
     this.sun.position.set(-7, 16, 9); this.sun.castShadow = true; this.sun.shadow.mapSize.set(1024, 1024);
     Object.assign(this.sun.shadow.camera, { left: -10, right: 10, top: 14, bottom: -14, far: 50 }); this.sun.target.position.set(0, 0, -5);
@@ -118,8 +120,9 @@ export class World {
     this.setTheme(0);
   }
 
-  resize() {
-    const w = innerWidth, h = innerHeight; this.renderer.setSize(w, h, false);
+  /** 화면에서 이 세계를 그릴 자리(px) */
+  layout(x: number, w: number, h: number) {
+    this.area = { x, w, h };
     this.camera.aspect = w / h; this.camera.fov = w / h < 1 ? 78 : 62; this.camera.updateProjectionMatrix();
   }
   setTheme(i: number) {
@@ -235,6 +238,7 @@ export class World {
     if (jump) { cam.position.copy(want); cam.userData.look.copy(look); } else { cam.position.lerp(want, view === 'fps' ? 1 - Math.exp(-dt * 22) : k); cam.userData.look.lerp(look, view === 'fps' ? 1 - Math.exp(-dt * 22) : k); }
     cam.lookAt(cam.userData.look); cam.position.x += sx; cam.position.y += sy;
     this.sky.material.uniforms.time.value = o.time; this.sky.position.copy(cam.position);
+    const a = this.area; this.renderer.setViewport(a.x, 0, a.w, a.h); this.renderer.setScissor(a.x, 0, a.w, a.h); this.renderer.setScissorTest(true);
     this.renderer.render(this.scene, cam);
     cam.position.x -= sx; cam.position.y -= sy;
   }

@@ -11,6 +11,12 @@
 `게임 시작.command` 를 더블클릭하거나, 터미널에서 `npm install` 후 `npm run dev` 를 실행하고 http://localhost:5188 을 엽니다.
 처음 한 번은 동작 인식 모델을 구글 공식 저장소에서 받으므로 인터넷이 필요합니다. `pose_landmarker_full.task` 파일을 `public/models/` 에 넣어 두면 인터넷 없이도 됩니다.
 
+## 둘이 대결하기
+
+- 첫 화면에서 "둘이 대결하기"를 누르고, 웹캠 한 대 앞에 나란히 섭니다. 화면 왼쪽에 보이는 사람이 왼쪽 선수, 오른쪽에 보이는 사람이 오른쪽 선수입니다.
+- 두 선수는 똑같은 장애물을 동시에 만납니다. 단계마다 점수로 승패를 가리고, 5단계가 끝나면 총점으로 최종 승자를 정합니다.
+- 카메라에서 3m쯤 떨어지고, 팔을 벌려도 옆 사람 칸을 넘지 않게 서면 잘 인식합니다. 가로로 넓게 찍히는(16:9) 웹캠이 좋습니다.
+
 ## 하는 방법
 
 | 장애물 | 동작 |
@@ -36,9 +42,9 @@
 
 ## 만든 사람을 위한 안내
 
-- `src/motion.ts` 동작 인식 기준값(`T`), `src/course.ts` 단계·속도·판정, `src/world.ts` 3D 화면
+- `src/motion.ts` 동작 인식 기준값(`T`), `src/course.ts` 단계·속도·판정, `src/world.ts` 3D 화면, `src/player.ts` 선수 한 명의 인식·판정·화면
 - `npm run assets` Blender 로 3D 모델 다시 만들기, `npm test` 자동 테스트
-- `http://localhost:5188/?video=/tests/fixtures/person.mp4` (개발 서버 전용) 웹캠 대신 가상 사람 영상으로 시험
+- `http://localhost:5188/?video=/tests/fixtures/person.mp4` (개발 서버 전용) 웹캠 대신 가상 사람 영상으로 시험 (둘이 대결은 `duo.mp4`)
 
 ## 사용한 것
 
