@@ -72,6 +72,12 @@ describe('동작 인식', () => {
       expect(m.state.jumps).toBe(0);
     });
   }
+  it('연속 장애물: 점프하고 1.15초 안에 앉거나, 앉았다가 바로 점프해도 둘 다 인정한다', () => {
+    const near = (m: MotionTracker, a: number, b: number, f: (s: { airborne: boolean; duck: boolean }) => boolean) => m.history.some((s) => s.t >= a && s.t <= b && f(s));
+    const a = ready(); a.feed(body(), 30); a.feed(body({ dy: 0.45 }), 8); const t1 = a.m.state.jumpAt; a.feed(body({ dy: 0.1 }), 2); a.feed(body(), 8); a.feed(body({ squat: 0.4 }), 3); a.feed(body({ squat: 0.7 }), 14); expect(near(a.m, t1 + 1000, t1 + 1300, (s) => s.duck)).toBe(true);
+    const b = ready(); b.feed(body(), 30); b.feed(body({ squat: 0.7 }), 12); b.feed(body({ squat: 0.3 }), 3); b.feed(body(), 12); b.feed(body({ dy: 0.45 }), 8); expect(b.m.state).toMatchObject({ jumps: 1, squats: 1 });
+  });
+  it('앉은 채로 옆으로 비켜서면 두 동작이 함께 읽힌다', () => { const { feed } = ready(); feed(body(), 20); for (const k of [1, -1]) { expect(feed(body({ squat: 0.6, dx: 0.8 * k }), 12)).toMatchObject({ duck: true, lane: k }); feed(body(), 20); } });
   it('공중 상태가 계속 이어지지 않는다', () => { const { feed } = ready(); expect(feed(body({ dy: 0.5 }), 45).airborne).toBe(false); });
   it('앉았다 일어나는 것은 점프가 아니다', () => { const { m, feed } = ready(); feed(body({ squat: 0.7 }), 60); feed(body(), 30); expect(m.state.jumps).toBe(0); });
   it('깊이 앉았다가 바로 뛰어오르는 점프는 인정한다', () => { const { m, feed } = ready(); feed(body({ squat: 0.5 }), 8); feed(body({ squat: 0.1 }), 2); feed(body({ dy: 0.45 }), 7); expect(m.state.jumps).toBe(1); });

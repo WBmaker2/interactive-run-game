@@ -120,16 +120,18 @@ function intro(i: number) {
   mode = 'intro'; level = i; const lv = LEVELS[i]; hudOn(false); scenery(i);
   const acts: Action[] = ['run', ...new Set(lv.kinds.map((k) => ACTION[k]))], fresh = new Set(i ? lv.fresh.map((k) => ACTION[k]) : []);
   const before = new Set<Action>(LEVELS.slice(0, i).flatMap((l) => l.kinds.map((k) => ACTION[k])));
-  const name: Record<Action, string> = { run: '제자리 뛰기', jump: '점프', duck: '앉기', left: '왼쪽으로', right: '오른쪽으로', pose: '모양 따라 하기', punch: '펀치' };
+  const name: Record<Action, string> = { run: '제자리 뛰기', jump: '점프', duck: '앉기', left: '왼쪽으로', right: '오른쪽으로', pose: '모양 따라 하기', punch: '펀치', duckL: '앉아서 옆으로', duckR: '앉아서 옆으로' };
+  const had = LEVELS.slice(0, i), tile = (svg: string, label: string, isNew: boolean) => `<div class="move ${isNew ? 'new' : ''}">${svg}${label}</div>`;
+  const extra = (lv.chains ? tile(`<div class="two">${icon('jump')}${icon('duck')}</div>`, '두 개 연속', !had.some((l) => l.chains)) : '') + (lv.moving ? tile(icon('look'), '움직이는 벽', !had.some((l) => l.moving)) : '');
   screen(`<section class="panel"><h2>${i + 1}단계 ${lv.name}</h2><p>${lv.sub}. 화살표 길에서는 제자리에서 힘껏 뛰어요.</p>
-    <div class="moves">${acts.map((a) => `<div class="move ${fresh.has(a) && !before.has(a) ? 'new' : ''}">${icon(a)}${name[a]}</div>`).join('')}</div>
+    <div class="moves">${acts.filter((a) => a !== 'duckL').map((a) => tile(icon(a), name[a], fresh.has(a) && !before.has(a))).join('')}${extra}</div>
     <div class="row"><button class="btn main" data-go>출발</button><button class="btn" id="home">처음으로</button></div>
     <p class="hint">${UP()} 잠깐 기다려도 출발합니다.</p></section>`, true, () => play(i));
   $('#home').onclick = () => { cam.stop(); title(); };
 }
 
 function play(i: number) {
-  level = i; course = buildCourse(LEVELS[i], pace, (Math.random() * 1e9) | 0, nextPose); scenery(i); players.forEach((p) => p.begin(course.obstacles));
+  level = i; course = buildCourse(LEVELS[i], pace, (Math.random() * 1e9) | 0, nextPose); scenery(i); players.forEach((p) => p.begin(course.obstacles, course.speed));
   screen(''); hudOn(true); $('#stage').textContent = `${i + 1}단계`; countdown(() => audio.startMusic(i));
 }
 function countdown(then?: () => void) {

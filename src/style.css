@@ -36,6 +36,11 @@ select { border: 3px solid var(--ink); border-radius: 12px; padding: 8px 12px; b
 .moves { display: flex; flex-wrap: wrap; gap: 14px; margin: 20px 0 26px; }
 .move { flex: 1 1 110px; max-width: 170px; border: 4px solid var(--ink); border-radius: 18px; background: #fff; text-align: center; padding: 10px 8px 12px; font-size: 20px; position: relative; }
 .move svg { width: 100%; height: 92px; display: block; }
+/* 두 개 연속 */
+.move .two { display: flex; }
+.move .two svg { width: 50%; }
+.cue .then { display: flex; align-items: center; justify-content: center; gap: 4px; margin: 8px -2px -4px; padding: 2px 6px; border-radius: 14px; background: var(--sun); color: var(--ink); font-size: .56em; }
+.cue .then svg { width: 46px; height: 46px; }
 .move.new { background: var(--sun); }
 .move.new::after { content: '새 동작'; position: absolute; top: -14px; right: -8px; background: var(--coral); color: #fff; border: 3px solid var(--ink); border-radius: 10px; padding: 1px 8px 2px; font-size: 15px; }
 .stars { font-size: clamp(54px, 8vw, 92px); line-height: 1; color: #d9d6cc; letter-spacing: .06em; }
@@ -58,7 +63,7 @@ select { border: 3px solid var(--ink); border-radius: 12px; padding: 8px 12px; b
 .combo { color: var(--sun); }
 .cue { position: absolute; top: 84px; left: 50%; transform: translateX(-50%); width: 168px; text-align: center; border: 5px solid var(--ink); border-radius: 24px; padding: 4px 8px 10px; font: 400 34px/1.1 var(--display); color: #fff; box-shadow: 0 6px 0 var(--ink); visibility: hidden; }
 .cue.on { visibility: visible; animation: cue .28s cubic-bezier(.2, 1.6, .4, 1); }
-.cue svg { width: 100%; height: 104px; display: block; }
+.cue > svg { width: 100%; height: 104px; display: block; }
 .cue .dots { display: flex; gap: 4px; justify-content: center; margin-top: 8px; }
 .cue .dots i { width: 13px; height: 13px; border: 2px solid var(--ink); border-radius: 50%; background: rgb(255 255 255 / .35); }
 .cue .dots i.on { background: var(--sun); }
@@ -89,7 +94,7 @@ select { border: 3px solid var(--ink); border-radius: 12px; padding: 8px 12px; b
 .duo .score { top: 66px; right: 24px; font-size: clamp(20px, 5cqw, 34px); }
 .duo .side:nth-child(2) .score { right: auto; left: 24px; text-align: left; }
 .duo .cue { top: 76px; width: 150px; font-size: 30px; }
-.duo .cue svg { height: 88px; }
+.duo .cue > svg { height: 88px; }
 .duo .cue .dots i { width: 11px; height: 11px; }
 .duo .pop { font-size: clamp(40px, 11cqw, 96px); -webkit-text-stroke-width: 10px; }
 .duo .mirror { width: clamp(110px, 21cqw, 200px); border-color: var(--p1); box-shadow: 0 6px 0 var(--ink); }

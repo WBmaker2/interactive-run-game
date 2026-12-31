@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ACTION, LEVELS, applyVerdict, buildCourse, judge, newTally, poseDeck, SPRINT, stars, TILE, totals, winner, wins, type Obstacle } from '../src/course';
+import { ACTION, LEVELS, settled, SETTLE, sway, applyVerdict, buildCourse, judge, newTally, poseDeck, SPRINT, stars, TILE, totals, winner, wins, type Obstacle } from '../src/course';
 import { POSE_NAMES, zeroPoses, type Sample } from '../src/motion';
 const zero = zeroPoses();
 const hist = (f: (t: number) => Partial<Sample>): Sample[] => Array.from({ length: 60 }, (_, i) => { const t = 4000 + i * 33; return { t, airborne: false, duck: false, lane: 0 as const, offset: 0, poses: zero, ...f(t) }; });
@@ -13,7 +13,7 @@ describe('코스', () => {
       expect(c.obstacles).toHaveLength(lv.count);
       expect(c.length).toBeGreaterThan(c.obstacles.at(-1)!.d);
       c.obstacles.forEach((o, i, a) => {
-        if (i) expect((o.d - a[i - 1].d) / c.speed).toBeGreaterThan(1.8);
+        if (i) expect((o.d - a[i - 1].d) / c.speed).toBeGreaterThan(o.chain === 2 ? 1 : 1.6);
         if (o.kind === 'gap') expect((o.d - TILE / 2) % TILE).toBeCloseTo(0);
         if (o.kind === 'pose') expect(o.pose).toBeTruthy();
         if (i > 1 && i >= lv.fresh.length) expect(new Set([a[i - 2], a[i - 1], o].map((x) => ACTION[x.kind])).size).toBeGreaterThan(1);
@@ -64,6 +64,24 @@ describe('미션 구성', () => {
       const o = buildCourse(lv, 'fast', seed).obstacles, runs = o.filter((v) => v.kind === 'sprint'); expect(runs).toHaveLength(i === 4 ? 2 : 1);
       runs.forEach((v) => expect(v.start! - o[v.id - 1].d).toBeGreaterThan(8));
     } });
+  });
+  it('단계가 오를수록 장애물이 많아지고, 새 장애물은 3·4·5단계부터 차례로 나온다', () => {
+    expect(LEVELS.map((l) => l.count)).toEqual([14, 17, 20, 23, 28]);
+    LEVELS.forEach((lv, i) => { for (const pace of ['easy', 'normal', 'fast'] as const) for (let seed = 0; seed < 40; seed++) {
+      const { obstacles: o, speed } = buildCourse(lv, pace, seed), has = (f: (v: Obstacle) => unknown) => o.some(f);
+      expect(has((v) => v.chain)).toBe(i >= 2); expect(has((v) => v.kind === 'lowL' || v.kind === 'lowR')).toBe(i >= 3); expect(has((v) => v.move)).toBe(i === 4);
+      expect(o.filter((v) => v.chain === 1)).toHaveLength(lv.chains?.length ?? 0);
+      o.forEach((v, n) => { expect(ACTION[v.kind]).toBeTruthy(); if (v.chain === 1) { const w = o[n + 1], s = (w.d - v.d) / speed; expect(w.chain).toBe(2); expect(ACTION[w.kind]).not.toBe(ACTION[v.kind]); expect(s).toBeGreaterThan(1); expect(s).toBeLessThan(1.5); } if (v.move) expect(v.kind).toMatch(/^block/); });
+    } });
+  });
+  it('움직이는 벽은 도착 전에 멈춰 피할 시간을 준다', () => {
+    const w: Obstacle = { id: 0, kind: 'blockL', d: 100, move: true }, at = (s: number) => sway(w, 100 - s * 10, 10);
+    for (const s of [0, 0.6, SETTLE]) expect(at(s)).toBeCloseTo(1); expect(Math.min(...Array.from({ length: 40 }, (_, i) => at(SETTLE + i * 0.05)))).toBeLessThan(-0.95);
+    expect(settled(w, 100 - (SETTLE + 0.1) * 10, 10)).toBe(false); expect(settled({ ...w, move: false }, 0, 10)).toBe(true);
+  });
+  it('앉아서 옆으로는 두 동작을 함께 해야 한다', () => {
+    const j = (s: Partial<Sample>) => judge(ob('lowL'), 5000, 5200, hist(() => s), NONE);
+    expect(j({ duck: true, lane: 1 })).toBe('perfect'); expect(j({ duck: true, lane: -1 })).toBe('miss'); expect(j({ duck: true })).toBe('miss'); expect(j({ lane: 1 })).toBe('miss');
   });
   it('신체 모양은 모두 한 번씩 나오기 전에는 되풀이되지 않는다', () => {
     const next = poseDeck(), a = POSE_NAMES.map(next); expect(new Set(a).size).toBe(POSE_NAMES.length); expect(next()).not.toBe(a.at(-1));

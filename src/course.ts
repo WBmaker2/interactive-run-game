@@ -1,26 +1,35 @@
 /** 코스 생성과 판정·점수. 화면과 무관한 순수 로직입니다. */
 import { POSE_NAMES, type PoseName, type Sample } from './motion';
 
-export type Action = 'jump' | 'duck' | 'left' | 'right' | 'pose' | 'punch' | 'run';
-export type Kind = 'hurdle' | 'spikes' | 'gap' | 'blockL' | 'blockR' | 'face' | 'laser' | 'pose' | 'bot' | 'sprint';
+export type Action = 'jump' | 'duck' | 'left' | 'right' | 'pose' | 'punch' | 'run' | 'duckL' | 'duckR';
+export type Kind = 'hurdle' | 'spikes' | 'gap' | 'blockL' | 'blockR' | 'face' | 'laser' | 'pose' | 'bot' | 'sprint' | 'lowL' | 'lowR';
 export type Verdict = 'perfect' | 'good' | 'miss';
-export interface Obstacle { id: number; kind: Kind; d: number; pose?: PoseName; /** 포즈 좌우 뒤집기 */ flip?: boolean; /** 뛰기 구간의 시작 위치와 구간 안에서 뛴 걸음 수 */ start?: number; count?: number; verdict?: Verdict }
+export interface Obstacle { id: number; kind: Kind; d: number; pose?: PoseName; /** 포즈 좌우 뒤집기 */ flip?: boolean; /** 뛰기 구간의 시작 위치와 구간 안에서 뛴 걸음 수 */ start?: number; count?: number; /** 좌우로 움직이다가 가까이 와서 멈추는 벽 */ move?: boolean; /** 연속 장애물의 첫 번째 / 두 번째 */ chain?: 1 | 2; verdict?: Verdict }
+/** lowL·lowR 은 막힌 쪽 이름입니다. lowL 은 왼쪽이 막혀 오른쪽 아래 구멍으로 지나갑니다. */
 export const ACTION: Record<Kind, Action> = {
-  hurdle: 'jump', spikes: 'jump', gap: 'jump', blockL: 'right', blockR: 'left', face: 'duck', laser: 'duck', pose: 'pose', bot: 'punch', sprint: 'run',
+  hurdle: 'jump', spikes: 'jump', gap: 'jump', blockL: 'right', blockR: 'left', face: 'duck', laser: 'duck', pose: 'pose', bot: 'punch', sprint: 'run', lowL: 'duckR', lowR: 'duckL',
 };
 /** 뛰기 미션: 정해진 시간 동안 제자리에서 뛴 걸음 수로 판정 */
 export const SPRINT = { seconds: 4.5, perfect: 8, good: 4 };
-export interface Level { name: string; sub: string; kinds: Kind[]; fresh: Kind[]; /** 뛰기 미션이 나오는 순서 */ sprints: number[]; count: number; speed: number; every: number; theme: number }
+export interface Level { name: string; sub: string; kinds: Kind[]; fresh: Kind[]; /** 뛰기 미션이 나오는 순서 */ sprints: number[]; /** 연속 장애물이 시작되는 순서 */ chains?: number[]; /** 옆으로 피하는 벽이 움직이는 비율 */ moving?: number; count: number; speed: number; every: number; theme: number }
 export const LEVELS: Level[] = [
-  { name: '하늘 산책길', sub: '점프하고 옆으로 피해요', kinds: ['hurdle', 'hurdle', 'blockL', 'blockR'], fresh: ['hurdle', 'blockL', 'blockR'], sprints: [4], count: 10, speed: 8, every: 3.6, theme: 0 },
-  { name: '와구와구 문', sub: '이빨 문이 나오면 앉아요', kinds: ['hurdle', 'spikes', 'blockL', 'blockR', 'face', 'face'], fresh: ['face', 'spikes'], sprints: [6], count: 12, speed: 8.8, every: 3.3, theme: 1 },
-  { name: '포즈 벽 광장', sub: '벽에 뚫린 모양대로 팔을 벌려요', kinds: ['hurdle', 'gap', 'blockL', 'blockR', 'face', 'face', 'pose'], fresh: ['pose', 'gap', 'pose', 'hurdle', 'pose'], sprints: [7], count: 14, speed: 9.4, every: 3.2, theme: 2 },
-  { name: '로봇 복싱장', sub: '로봇 과녁에 펀치를 날려요', kinds: ['hurdle', 'spikes', 'gap', 'blockL', 'blockR', 'face', 'bot', 'pose'], fresh: ['bot', 'bot'], sprints: [8], count: 16, speed: 10, every: 2.9, theme: 3 },
-  { name: '우주 레이저', sub: '배운 동작이 모두 나와요', kinds: ['hurdle', 'spikes', 'gap', 'blockL', 'blockR', 'laser', 'laser', 'bot', 'pose'], fresh: ['laser'], sprints: [5, 13], count: 20, speed: 11, every: 2.6, theme: 4 },
+  { name: '하늘 산책길', sub: '점프하고 옆으로 피해요', kinds: ['hurdle', 'hurdle', 'blockL', 'blockR'], fresh: ['hurdle', 'blockL', 'blockR'], sprints: [5], count: 14, speed: 8, every: 3.0, theme: 0 },
+  { name: '와구와구 문', sub: '이빨 문이 나오면 앉아요', kinds: ['hurdle', 'spikes', 'blockL', 'blockR', 'face', 'face'], fresh: ['face', 'spikes'], sprints: [8], count: 17, speed: 8.8, every: 2.8, theme: 1 },
+  { name: '포즈 벽 광장', sub: '벽에 뚫린 모양을 만들고, 두 개가 이어지는 장애물도 넘어요', kinds: ['hurdle', 'gap', 'blockL', 'blockR', 'face', 'face', 'pose'], fresh: ['pose', 'gap', 'pose', 'hurdle', 'pose'], sprints: [10], chains: [5, 13, 17], count: 20, speed: 9.4, every: 2.7, theme: 2 },
+  { name: '로봇 복싱장', sub: '로봇에 펀치! 구멍 난 벽은 앉은 채로 옆으로 지나가요', kinds: ['hurdle', 'spikes', 'gap', 'blockL', 'blockR', 'face', 'bot', 'pose', 'lowL', 'lowR'], fresh: ['bot', 'lowL', 'bot', 'lowR'], sprints: [11], chains: [7, 14, 20], count: 23, speed: 10, every: 2.4, theme: 3 },
+  { name: '우주 레이저', sub: '배운 동작이 모두 나오고, 벽이 움직여요', kinds: ['hurdle', 'spikes', 'gap', 'blockL', 'blockR', 'laser', 'laser', 'bot', 'pose', 'lowL', 'lowR'], fresh: ['laser', 'blockL'], sprints: [7, 18], chains: [4, 11, 15, 23], moving: 0.6, count: 28, speed: 11, every: 2.2, theme: 4 },
 ];
 export type Pace = 'easy' | 'normal' | 'fast';
 export const PACE: Record<Pace, number> = { easy: 1.25, normal: 1, fast: 0.82 };
 export const TILE = 4;
+/** 연속 장애물 두 개 사이의 시간(초) */
+export const CHAIN = 1.15;
+const PAIRS: [Action, Action][] = [['jump', 'duck'], ['duck', 'jump'], ['left', 'jump'], ['right', 'jump'], ['jump', 'left'], ['jump', 'right'], ['left', 'duck'], ['right', 'duck'], ['duck', 'left'], ['duck', 'right']];
+/** 움직이는 벽이 멈춰서 방향을 알려 주는 때(도착 몇 초 전) */
+export const SETTLE = 1.3;
+/** 움직이는 벽의 위치. 1 = 막을 자리에 멈춤, -1 = 반대쪽 */
+export const sway = (o: Obstacle, dist: number, speed: number) => (o.move ? Math.cos((Math.max(0, (o.d - dist) / speed - SETTLE) * Math.PI) / 0.85) : 1);
+export const settled = (o: Obstacle, dist: number, speed: number) => !o.move || (o.d - dist) / speed <= SETTLE;
 
 export function rng(seed: number) {
   return () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -45,20 +54,31 @@ export function buildCourse(level: Level, pace: Pace, seed: number, nextPose?: (
   let bag: Kind[] = [];
   let d = Math.max(30, speed * 4);
   const pick = nextPose ?? poseDeck(r);
+  let pairs: [Action, Action][] = [], second: Action | null = null;
+  const kindOf = (a: Action) => { const k = level.kinds.filter((v) => ACTION[v] === a && v !== 'gap'); return k[Math.floor(r() * k.length)]; }; // 구멍은 자리가 바닥 조각에 묶여 있어 뺍니다.
   for (let i = 0; i < level.count; i++) {
     let kind: Kind | undefined = level.sprints.includes(i) ? 'sprint' : level.fresh[i];
+    const prev = obstacles.slice(-2).map((o) => ACTION[o.kind]);
+    let chain: 1 | 2 | undefined;
+    if (second) { kind = kindOf(second); second = null; chain = 2; }
+    else if (level.chains?.includes(i)) {
+      if (!pairs.length) pairs = PAIRS.map((p) => ({ p, o: r() })).sort((a, b) => a.o - b.o).map((v) => v.p);
+      const at = Math.max(0, pairs.findIndex(([a]) => !(prev[0] === prev[1] && prev[0] === a))), [pair] = pairs.splice(at, 1);
+      kind = kindOf(pair[0]); second = pair[1]; chain = 1;
+    }
     if (!kind) {
-      const prev = obstacles.slice(-2).map((o) => ACTION[o.kind]);
       // 주머니에서 하나씩 꺼내 써서 모든 동작이 고르게 나오게 합니다.
       if (!bag.length) bag = level.kinds.map((k) => ({ k, o: r() })).sort((a, b) => a.o - b.o).map((x) => x.k);
       const bad = (k: Kind) => prev.length === 2 && prev[0] === prev[1] && prev[0] === ACTION[k];
       const at = Math.max(0, bag.findIndex((k) => !bad(k)));
       kind = bad(bag[at]) ? level.kinds.find((k) => !bad(k))! : bag.splice(at, 1)[0];
     }
+    const side = kind === 'blockL' || kind === 'blockR', move = side && !chain && !!level.moving && (i < level.fresh.length || r() < level.moving);
+    if (i < level.fresh.length && level.moving && side) kind = r() < 0.5 ? 'blockL' : 'blockR';
     if (kind === 'sprint') d += speed * SPRINT.seconds - step * 0.35; // 구간이 끝나는 곳에서 판정
     const at = kind === 'gap' ? Math.round((d - TILE / 2) / TILE) * TILE + TILE / 2 : d; // 구멍은 바닥 조각 한 칸에 맞춤
-    obstacles.push({ id: i, kind, d: at, ...(kind === 'pose' ? { pose: pick(), flip: r() < 0.5 } : {}), ...(kind === 'sprint' ? { start: d - speed * SPRINT.seconds, count: 0 } : {}) });
-    d += step * (0.92 + r() * 0.2);
+    obstacles.push({ id: i, kind, d: at, ...(kind === 'pose' ? { pose: pick(), flip: r() < 0.5 } : {}), ...(kind === 'sprint' ? { start: d - speed * SPRINT.seconds, count: 0 } : {}), ...(move ? { move } : {}), ...(chain ? { chain } : {}) });
+    d += chain === 1 ? speed * Math.max(1.05, CHAIN * PACE[pace]) : step * (0.92 + r() * 0.2);
   }
   return { obstacles, length: d + speed * 1.2, speed };
 }
@@ -72,6 +92,12 @@ export function judge(o: Obstacle, tc: number, now: number, hist: Sample[], punc
     case 'jump': case 'duck': {
       if (!over) return null;
       const f = ACTION[o.kind] === 'jump' ? (s: Sample) => s.airborne : (s: Sample) => s.duck;
+      if (within(-130, 130).some(f)) return 'perfect';
+      return within(-420, LATE).some(f) ? 'good' : 'miss';
+    }
+    case 'duckL': case 'duckR': { // 앉기와 비켜서기를 같은 순간에
+      if (!over) return null;
+      const need = ACTION[o.kind] === 'duckL' ? -1 : 1, f = (s: Sample) => s.duck && s.lane === need;
       if (within(-130, 130).some(f)) return 'perfect';
       return within(-420, LATE).some(f) ? 'good' : 'miss';
     }

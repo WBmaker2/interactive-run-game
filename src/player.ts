@@ -2,25 +2,27 @@
 import type * as THREE from 'three';
 import { Avatar } from './avatar';
 import * as audio from './audio';
-import { ACTION, SPRINT, applyVerdict, judge, newTally, type Action, type Obstacle, type Verdict } from './course';
+import { ACTION, SPRINT, applyVerdict, settled, judge, newTally, type Action, type Obstacle, type Verdict } from './course';
 import { flipArms, MotionTracker, POSES, T, type PoseDef, type PoseName } from './motion';
 import { PoseEye, type Camera } from './pose';
 import { drawPoseFigure, World, type Kit, type ViewMode } from './world';
 
-const LABEL: Record<Action, [string, string]> = { jump: ['점프!', '#2f6bff'], duck: ['앉아!', '#a63df5'], left: ['왼쪽!', '#e0357f'], right: ['오른쪽!', '#0f9d6b'], pose: ['포즈!', '#e58a00'], punch: ['펀치!', '#ff5a3c'], run: ['뛰어!', '#d9480f'] };
+const LABEL: Record<Action, [string, string]> = { jump: ['점프!', '#2f6bff'], duck: ['앉아!', '#a63df5'], left: ['왼쪽!', '#e0357f'], right: ['오른쪽!', '#0f9d6b'], pose: ['포즈!', '#e58a00'], punch: ['펀치!', '#ff5a3c'], run: ['뛰어!', '#d9480f'], duckL: ['앉아서 왼쪽!', '#a63df5'], duckR: ['앉아서 오른쪽!', '#a63df5'] };
 export const NAMES = ['왼쪽 선수', '오른쪽 선수'];
 
-export function icon(a: Action, color = '#1c2250', pose: PoseName = 'Y', flip = false) {
+export function icon(a: Action | 'look', color = '#1c2250', pose: PoseName = 'Y', flip = false) {
   const P: Record<string, string> = {
     run: 'M52 34L46 58M46 58L60 70L52 88M46 58L36 74L20 72M51 38L64 50L74 42M51 38L38 46L32 58', jump: 'M50 32V54M50 54L34 62L40 78M50 54L66 62L60 78M50 37L32 24M50 37L68 24M26 92H74',
-    duck: 'M50 48V68M50 68L30 66L34 88M50 68L70 66L66 88M50 53L34 60M50 53L66 60', left: 'M84 50H22M44 26L20 50L44 74', right: 'M16 50H78M56 26L80 50L56 74', punch: 'M40 36L36 60M36 60L48 74L46 90M36 60L26 74L16 88M40 40L76 38M40 41L52 54L58 46',
+    duck: 'M50 48V68M50 68L30 66L34 88M50 68L70 66L66 88M50 53L34 60M50 53L66 60', left: 'M84 50H22M44 26L20 50L44 74', right: 'M16 50H78M56 26L80 50L56 74', 
+    duckL: 'M64 52V70M64 70L46 68L50 90M64 70L84 68L80 90M64 56L50 64M64 56L78 64M40 26H12M24 12L10 26L24 40', duckR: 'M36 52V70M36 70L54 68L50 90M36 70L16 68L20 90M36 56L50 64M36 56L22 64M60 26H88M76 12L90 26L76 40',
+    look: 'M8 50C26 22 74 22 92 50C74 78 26 78 8 50Z', punch: 'M40 36L36 60M36 60L48 74L46 90M36 60L26 74L16 88M40 40L76 38M40 41L52 54L58 46',
   };
   if (a === 'pose') {
     const d: PoseDef = POSES[pose], [ru, rf, lu, lf] = flip ? flipArms(d.arms) : d.arms, k0 = flip ? -1 : 1;
     const legs = d.legs === 'wide' ? 'M50 60L26 88M50 60L74 88' : d.legs === 'up' ? `M50 60V90M50 60L${50 + k0 * 20} 62L${50 + k0 * 14} 78` : 'M50 60L38 88M50 60L62 88'; const arm = (k: number, u: number, f: number) => { const x = 50 + k * (6 + Math.cos(u / 57.3) * 16), y = 38 - Math.sin(u / 57.3) * 16; return `M${50 + k * 4} 38L${x} ${y}L${x + k * Math.cos(f / 57.3) * 16} ${y - Math.sin(f / 57.3) * 16}`; };
     P.pose = `M50 36V60${legs}${arm(1, ru, rf)}${arm(-1, lu, lf)}`;
   }
-  const head: Record<string, [number, number]> = { run: [55, 22], jump: [50, 20], duck: [50, 36], punch: [43, 24], pose: [50, 24] }, h = head[a];
+  const head: Record<string, [number, number]> = { run: [55, 22], jump: [50, 20], duck: [50, 36], punch: [43, 24], pose: [50, 24], duckL: [64, 40], duckR: [36, 40], look: [50, 50] }, h = head[a];
   return `<svg viewBox="0 0 100 100" aria-hidden="true"><path d="${P[a]}" fill="none" stroke="${color}" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>${h ? `<circle cx="${h[0]}" cy="${h[1]}" r="9.5" fill="${color}"/>` : ''}</svg>`;
 }
 
@@ -46,10 +48,10 @@ export class Player {
   hud(on: boolean) { this.$('.play').hidden = !on; this.$('.cue').className = 'cue'; }
 
   /** 새 단계 시작. 대결에서도 두 선수가 똑같은 장애물을 만나도록 같은 코스를 받아 복사해 씁니다. */
-  begin(obs: Obstacle[]) {
+  begin(obs: Obstacle[], speed: number) {
     this.obstacles = obs.map((o) => ({ ...o })); this.tally = newTally(); this.pending = []; this.nextOb = 0; this.cueFor = -1; this.lostSince = 0;
     const s = this.tracker.state; this.lastSteps = s.steps; this.start = { jumps: s.jumps, squats: s.squats, steps: s.steps };
-    this.world.setCourse(this.obstacles); this.drawScore();
+    this.world.setCourse(this.obstacles, speed); this.drawScore();
   }
   private drawScore() { this.$('.score strong').textContent = this.tally.score.toLocaleString(); this.$('.combo').textContent = this.tally.combo > 1 ? `${this.tally.combo} 콤보` : ''; }
   private pop(text: string, color: string) { const p = this.$('.pop'); p.textContent = text; p.style.color = color; p.className = 'pop'; void p.offsetWidth; p.className = 'pop on'; }
@@ -69,9 +71,10 @@ export class Player {
     this.pending = this.pending.filter((p) => !p.ob.verdict);
     const up = obs.find((o) => !o.verdict && o.d > dist - 1), cue = this.$('.cue');
     if (up && (up.start ?? up.d) - dist < sp * 1.75) {
-      if (this.cueFor !== up.id) {
-        this.cueFor = up.id; const a = ACTION[up.kind], [t, c] = LABEL[a];
-        cue.innerHTML = icon(a, '#fff', up.pose, up.flip) + (up.pose ? POSES[up.pose].label : a === 'run' ? `${t}<div class="dots">${'<i></i>'.repeat(SPRINT.perfect)}</div>` : t); cue.style.background = c; cue.className = 'cue on';
+      const wait = !settled(up, dist, sp), key = up.id + (wait ? 0.5 : 0);
+      if (this.cueFor !== key) {
+        this.cueFor = key; const a = ACTION[up.kind], [t, c] = wait ? ['잘 봐!', '#3b4270'] : LABEL[a], then = up.chain === 1 ? ACTION[obs[up.id + 1].kind] : null;
+        cue.innerHTML = icon(wait ? 'look' : a, '#fff', up.pose, up.flip) + (up.pose ? POSES[up.pose].label : a === 'run' ? `${t}<div class="dots">${'<i></i>'.repeat(SPRINT.perfect)}</div>` : t) + (then ? `<div class="then">${icon(then, '#1c2250')}<span>그다음<br>${LABEL[then][0]}</span></div>` : ''); cue.style.background = c; cue.className = 'cue on';
         if (!this.id) audio.sfx.cue();
       }
       if (up.kind === 'sprint') cue.querySelectorAll('.dots i').forEach((d, i) => d.classList.toggle('on', i < up.count!));

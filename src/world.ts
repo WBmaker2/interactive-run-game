@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { flipArms, POSES, type PoseDef, type PoseName } from './motion';
-import { TILE, rng, type Obstacle, type Verdict } from './course';
+import { settled, sway, TILE, rng, type Obstacle, type Verdict } from './course';
 
 export function createRenderer(canvas: HTMLCanvasElement) {
   const r = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -61,7 +61,7 @@ export class World {
   private tiles: THREE.InstancedMesh; private steps: THREE.InstancedMesh; private lines: THREE.InstancedMesh;
   private deco: { node: THREE.Object3D; d: number; spin: number }[] = [];
   private arches: { node: THREE.Object3D; d: number }[] = [];
-  private items: Placed[] = []; private gaps = new Set<number>();
+  private items: Placed[] = []; private gaps = new Set<number>(); private pace = 8;
   private bits: THREE.InstancedMesh; private bitData: { p: THREE.Vector3; v: THREE.Vector3; life: number }[] = []; private bitNext = 0;
   private sun = new THREE.DirectionalLight(0xffffff, 2.6); private hemi = new THREE.HemisphereLight(0xffffff, 0x9fb8ff, 1.7);
   private shadow: THREE.Mesh; private theme = THEMES[0]; private shake = 0; private poseTex = new Map<string, THREE.Texture>();
@@ -130,7 +130,8 @@ export class World {
     u.top.value.set(t.top); u.bottom.value.set(t.bottom); u.cloud.value.set(t.cloud); u.amount.value = t.clouds; u.stars.value = t.stars;
     (this.scene.fog as THREE.Fog).color.set(t.bottom).lerp(new THREE.Color(t.top), 0.35); this.sun.intensity = t.light; this.hemi.intensity = t.amb;
   }
-  setCourse(obs: Obstacle[]) {
+  setCourse(obs: Obstacle[], speed = 8) {
+    this.pace = speed;
     this.items.forEach((i) => this.scene.remove(i.node)); this.items = []; this.gaps.clear();
     for (const ob of obs) {
       if (ob.kind === 'gap') { this.gaps.add(Math.round((ob.d - TILE / 2) / TILE)); continue; }
@@ -163,10 +164,18 @@ export class World {
     }
     if (ob.kind === 'blockL' || ob.kind === 'blockR') {
       const g = new THREE.Group(), k = ob.kind === 'blockL' ? 1 : -1, b = this.kit.clone('ob_block'), a = this.kit.clone('arrow_big');
-      b.position.x = -k * 1.05; a.position.set(-k * 1.05, 1.5, 0.56); a.rotation.z = -k * Math.PI / 2; g.add(b, a); return this.cast(g);
+      b.position.x = -k * 1.05; a.position.set(-k * 1.05, 1.5, 0.56); a.rotation.z = -k * Math.PI / 2; g.add(b, a);
+      if (ob.move) { a.name = 'arrow'; this.dye(b, 0x12a594); }
+      return this.cast(g);
+    }
+    if (ob.kind === 'lowL' || ob.kind === 'lowR') { // 한쪽은 막히고, 반대쪽은 아래에만 구멍
+      const g = new THREE.Group(), k = ob.kind === 'lowL' ? 1 : -1, wall = this.kit.clone('ob_block'), top = this.kit.clone('ob_block'), side = this.kit.clone('arrow_big'), down = this.kit.clone('arrow_big');
+      wall.position.x = -k * 1.05; top.scale.set(2.1 / 3.9, 1.55 / 3, 0.96); top.position.set(k * 1.95, 1.45, 0); this.dye(wall, 0xf08a00); this.dye(top, 0xe0357f);
+      side.position.set(-k * 1.05, 1.5, 0.56); side.rotation.z = -k * Math.PI / 2; down.position.set(k * 1.95, 2.2, 0.56); down.rotation.z = Math.PI; down.scale.set(0.5, 0.5, 1); g.add(wall, top, side, down); return this.cast(g);
     }
     return this.cast(this.kit.clone(`ob_${ob.kind}`));
   }
+  private dye(o: THREE.Object3D, color: number) { o.traverse((c) => { const m = c as THREE.Mesh; if (!m.isMesh) return; const on = (v: THREE.Material) => { const n = (v as THREE.MeshStandardMaterial).clone(); n.color.set(color); if (v.name === 'block_in') n.color.lerp(new THREE.Color(0xffffff), 0.3); return n; }; m.material = Array.isArray(m.material) ? m.material.map(on) : on(m.material); }); }
   private cast(o: THREE.Object3D) { o.traverse((c) => { c.castShadow = true; }); return o; }
 
   resolve(ob: Obstacle, v: Verdict) {
@@ -216,7 +225,7 @@ export class World {
     for (const it of this.items) {
       const z = dist - it.ob.d, n = it.node; n.visible = z > -150 && z < 9;
       if (it.vel) { it.vel.y -= 22 * dt; n.position.x += it.vel.x * dt; n.position.y += it.vel.y * dt; n.position.z += it.vel.z * dt; n.rotation.x += it.spin.x * dt; n.rotation.y += it.spin.y * dt; n.rotation.z += it.spin.z * dt; if (n.position.y < -40) n.visible = false; }
-      else { n.position.z = z; if (it.ob.kind === 'bot') { n.position.y = Math.abs(Math.sin(o.time * 6)) * 0.12; n.rotation.z = Math.sin(o.time * 6) * 0.06; } if (it.ob.kind === 'face') n.scale.y = 1 + Math.sin(o.time * 7) * 0.012; }
+      else { n.position.z = z; if (it.ob.move) { const k = it.ob.kind === 'blockL' ? 1 : -1; n.position.x = k * 1.05 * (1 - sway(it.ob, dist, this.pace)); n.getObjectByName('arrow')!.visible = settled(it.ob, dist, this.pace); } if (it.ob.kind === 'bot') { n.position.y = Math.abs(Math.sin(o.time * 6)) * 0.12; n.rotation.z = Math.sin(o.time * 6) * 0.06; } if (it.ob.kind === 'face') n.scale.y = 1 + Math.sin(o.time * 7) * 0.012; }
     }
     for (let i = 0; i < 160; i++) {
       const b = this.bitData[i]; if (b.life > 0) { b.life -= dt * 0.9; b.v.y -= 16 * dt; b.p.addScaledVector(b.v, dt); }

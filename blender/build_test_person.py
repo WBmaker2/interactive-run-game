@@ -6,8 +6,9 @@ from mathutils import Vector as V
 out = sys.argv[sys.argv.index('--') + 1]
 SOFT = os.environ.get('SOFT')  # 발을 살짝만 드는 가벼운 제자리 뛰기 영상(0~3초 가만히, 3초부터 뛰기)
 SIDE = os.environ.get('SIDE')  # 2인 대결용: 좌우로 점점 크게 비켜서는 사람만 투명 배경으로 렌더링 (3초부터 2초마다 오른쪽, 왼쪽)
+MIX = os.environ.get('MIX')  # 연속·복합 동작: 4 점프 → 5.15 앉기, 8 앉아서 오른쪽, 11 앉아서 왼쪽, 13.5 오른쪽 → 14.65 점프
 AMPS = (.45, .6, .75, .9)
-FPS, DUR = (30, 9) if SOFT else (15, 19) if SIDE else (15, 30)
+FPS, DUR = (30, 9) if SOFT else (15, 19) if SIDE else (15, 17) if MIX else (15, 30)
 LIFT, STEPS = (float(SOFT), 3.0) if SOFT else (.30, 2.6)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 S = bpy.context.scene
@@ -46,6 +47,9 @@ def pose(t):
     run = bump(t, 3, 99) if SOFT else bump(t, 4, 8); sq = bump(t, 13, 14.6, .35)
     jump = sum(max(0, 1 - ((t - c) / .3) ** 2) for c in (9.5, 11.5)) * .30
     dx = -.45 * bump(t, 16, 18, .4) + .45 * bump(t, 19, 21, .4)      # 본인 기준 오른쪽 = 화면 왼쪽(-X)
+    if MIX:
+        run = 0; sq = max(bump(t, 4.75, 5.7), bump(t, 7.4, 8.6), bump(t, 10.4, 11.6)); jump = sum(max(0, 1 - ((t - c) / .3) ** 2) for c in (4, 14.65)) * .30
+        dx = -.45 * bump(t, 7.4, 8.6, .4) + .45 * bump(t, 10.4, 11.6, .4) - .45 * bump(t, 12.9, 13.95, .4); t = 0
     if SIDE: dx = sum((k * a) * bump(t0, 3 + 4 * i + o, 4.3 + 4 * i + o, .4) for i, a in enumerate(AMPS) for k, o in ((-1, 0), (1, 2)))
     up, tee = bump(t, 22, 24), bump(t, 25, 27); pr = bump(t, 28, 28.6, .15); pl = bump(t, 29, 29.6, .15)
     ph = t * STEPS * math.tau / 2
