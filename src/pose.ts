@@ -1,4 +1,5 @@
 /** 카메라 연결 + MediaPipe 관절 인식 + 몸만 오려낸 이미지 만들기. 영상은 이 브라우저 밖으로 나가지 않습니다. */
+import { sameBody, type Spot } from './motion';
 import { FilesetResolver, PoseLandmarker, type NormalizedLandmark, type Landmark, type MPMask } from '@mediapipe/tasks-vision';
 
 const LOCAL = 'models/pose_landmarker_full.task';
@@ -28,13 +29,22 @@ export class Camera {
 /** 영상에서 볼 부분. 거울에 비친 모습을 기준으로 왼쪽/오른쪽입니다. */
 export type Part = 'full' | 'left' | 'right';
 
+/** 가운데 선 너머로 더 보는 폭(자기 칸 폭 기준) */
+const OVER = 0.4;
+
 /** 한 사람을 따라가며 관절을 읽습니다. */
 export class PoseEye {
   part: Part = 'full';
   private crop = document.createElement('canvas');
+  /** 대결 상대의 눈. 옆 선수를 자기로 착각하지 않도록 서로 위치를 확인합니다. */
+  other: PoseEye | null = null;
+  spot: (Spot & { t: number }) | null = null;
   constructor(private cam: Camera) {}
   /** 원본 영상에서 보는 구간(px). 거울에서 왼쪽 = 원본의 오른쪽 절반 */
   get region() { const w = this.cam.video.videoWidth, h = this.cam.video.videoHeight; return this.part === 'full' ? { x: 0, w, h } : { x: this.part === 'left' ? w / 2 : 0, w: w / 2, h }; }
+  /** 실제로 분석하는 구간. 옆 칸으로 크게 비켜서도 몸이 잘리지 않게 가운데 선 너머까지 봅니다. */
+  get wide() { const r = this.region, e = this.part === 'full' ? 0 : Math.round(r.w * OVER); return { x: this.part === 'left' ? r.x - e : r.x, w: r.w + e, h: r.h }; }
+  /** 관절 좌표. x 는 자기 칸 기준(0~1)이고, 칸을 벗어나면 0 보다 작거나 1 보다 큽니다. */
   landmarks: NormalizedLandmark[] | null = null;
   world: Landmark[] | null = null;
   /** 거울 방향으로 뒤집은, 배경이 투명한 내 모습 */
@@ -51,7 +61,7 @@ export class PoseEye {
 
   get aspect() { const r = this.region; return r.h ? r.w / r.h : 4 / 3; }
   get ready() { return !!this.lm && this.cam.video.readyState >= 2; }
-  reset() { this.landmarks = this.world = null; }
+  reset() { this.landmarks = this.world = this.spot = null; }
 
   async loadModel() {
     if (this.lm) return;
@@ -76,19 +86,30 @@ export class PoseEye {
     const v = this.cam.video;
     if (!this.lm || !this.ready || v.currentTime === this.lastTime) return false;
     this.lastTime = v.currentTime;
-    const t0 = performance.now(), r = this.region;
+    const t0 = performance.now(), r = this.region, f = this.wide, rival = this.other?.spot && now - this.other.spot.t < 400 ? this.other.spot : null;
     let src: HTMLVideoElement | HTMLCanvasElement = v;
-    if (this.part !== 'full') { // 자기 칸만 잘라서 보므로 옆 사람과 뒤바뀌지 않습니다.
-      const c = src = this.crop, h = Math.min(480, r.h), w = Math.round((r.w / r.h) * h);
+    if (this.part !== 'full') {
+      const c = src = this.crop, h = Math.min(480, r.h), w = Math.round((f.w / f.h) * h), k = h / f.h, g = c.getContext('2d')!;
       if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
-      c.getContext('2d')!.drawImage(v, r.x, 0, r.w, r.h, 0, 0, w, h);
+      g.drawImage(v, f.x, 0, f.w, f.h, 0, 0, w, h);
+      if (!this.landmarks) { // 나를 새로 찾는 중에는 내 칸만 보고, 넘어온 옆 선수는 가립니다.
+        g.fillStyle = '#888'; g.fillRect(this.part === 'left' ? 0 : r.w * k, 0, (f.w - r.w) * k, h);
+        if (rival) g.fillRect((rival.x - rival.torso * 0.8 - f.x) * k, 0, rival.torso * 1.6 * k, h);
+      }
     }
     this.source = src;
-    this.lm.detectForVideo(src, now, (r) => {
-      this.landmarks = r.landmarks[0] ?? null;
-      this.world = r.worldLandmarks[0] ?? null;
-      const m = r.segmentationMasks?.[0];
-      if (m) { this.buildCutout(m); r.segmentationMasks!.forEach((x) => x.close()); }
+    this.lm.detectForVideo(src, now, (res) => {
+      let lm: NormalizedLandmark[] | null = res.landmarks[0] ?? null;
+      if (lm && this.part !== 'full') {
+        const X = (i: number) => f.x + lm![i].x * f.w, Y = (i: number) => lm![i].y * f.h;
+        const width = Math.abs(X(11) - X(12)), spot = { x: (X(11) + X(12)) / 2, torso: Math.max(width, Math.abs(Y(23) + Y(24) - Y(11) - Y(12)) / 2), home: r.x + r.w / 2 };
+        if (rival && sameBody(spot, this.landmarks ? this.spot : null, rival)) lm = null;
+        else { this.spot = { ...spot, t: now }; lm = lm.map((p) => ({ ...p, x: (f.x + p.x * f.w - r.x) / r.w })); }
+      }
+      this.landmarks = lm;
+      this.world = lm ? res.worldLandmarks[0] ?? null : null;
+      const m = res.segmentationMasks?.[0];
+      if (m) { if (lm || this.part === 'full') this.buildCutout(m); res.segmentationMasks!.forEach((x) => x.close()); }
     });
     this.cost += (performance.now() - t0 - this.cost) * 0.1;
     return true;

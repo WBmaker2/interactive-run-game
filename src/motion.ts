@@ -40,13 +40,22 @@ export interface MotionState extends Sample {
   jumpAt: number; punchAt: number; punchSide: 'R' | 'L';
 }
 export const T = {
-  /** 발목이 보일 때 / 안 보일 때 점프로 인정하는 어깨 상승량(몸통 길이 기준) */ jump: 0.2, jumpNoFeet: 0.26, foot: 0.13, jumpExit: 0.1, jumpMaxMs: 800, center: 0.3, dead: 0.15, duck: 0.32, duckExit: 0.2, lane: 0.55, laneExit: 0.33, /** 걸음으로 인정하는 양발 높이 차이(발목 절반 + 무릎) */ step: 0.07,
+  /** 발목이 보일 때 / 안 보일 때 점프로 인정하는 어깨 상승량(몸통 길이 기준) */ jump: 0.2, jumpNoFeet: 0.26, foot: 0.13, jumpExit: 0.1, jumpMaxMs: 800, center: 0.3, dead: 0.15, duck: 0.32, duckExit: 0.2, lane: 0.55, laneExit: 0.33, /** 옆으로 나가 안 보여도 비킨 것으로 이어 주는 시간 */ outMs: 1800, /** 걸음으로 인정하는 양발 높이 차이(발목 절반 + 무릎) */ step: 0.07,
 };
 const I = { nose: 0, shL: 11, shR: 12, elL: 13, elR: 14, wrL: 15, wrR: 16, hipL: 23, hipR: 24, knL: 25, knR: 26, anL: 27, anR: 28 };
 const vis = (p?: Pt) => (p?.visibility ?? 1) > 0.5;
 const deg = 180 / Math.PI;
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const angDiff = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
+
+/** 카메라 영상 속 한 사람의 위치. home 은 자기 칸의 가운데 */
+export interface Spot { x: number; torso: number; home: number }
+/** 2인 대결: 방금 찾은 몸(now)이 사실은 옆 선수(other)인지. last 는 바로 전까지 따라가던 내 위치(놓쳤으면 null) */
+export function sameBody(now: Spot, last: Spot | null, other: Spot): boolean {
+  if (Math.abs(now.x - other.x) > now.torso * 0.5) return false;
+  if (!last || Math.abs(now.x - last.x) > now.torso * 0.5) return true; // 갑자기 옆 선수 자리로 건너뜀
+  return Math.abs(now.x - now.home) > Math.abs(other.x - other.home);
+}
 
 export interface Base { x: number; sh: number; hip: number; torso: number; foot: number; legs: boolean }
 
@@ -131,7 +140,11 @@ export class MotionTracker {
   update(lm: Pt[] | null, world: Pt[] | null, aspect: number, t: number): MotionState {
     const st = this.state, base = this.base;
     st.visible = !!lm && vis(lm[I.shL]) && vis(lm[I.shR]);
-    if (!st.visible || !lm || !base) return st;
+    if (!st.visible || !lm || !base) {
+      // 크게 비켜서서 화면 밖으로 나간 동안에도 비킨 쪽에 있는 것으로 이어서 기록합니다.
+      if (base && st.lane !== 0 && t - st.t < T.outMs) { this.history.push({ t, airborne: false, duck: false, lane: st.lane, offset: st.offset, poses: zeroPoses() }); }
+      return st;
+    }
     const dt = clamp((t - st.t) / 1000, 0.001, 0.2);
     const raw = readBody(lm, aspect);
     const k = 1 - Math.exp(-dt * 38); // 떨림만 살짝 줄이고 지연은 거의 없게

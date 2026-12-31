@@ -179,8 +179,8 @@ export class World {
     for (let i = 0; i < n; i++) { const b = this.bitData[this.bitNext = (this.bitNext + 1) % 160]; b.p.copy(at); b.v.set((Math.random() - 0.5) * 9, 3 + Math.random() * 6, (Math.random() - 0.5) * 6 - 4); b.life = 1; }
   }
 
-  /** 웹캠에서 오려낸 내 모습을 3D 길 위에 세웁니다. */
-  updateMe(cut: HTMLCanvasElement, base: { x: number; torso: number; foot: number } | null, aspect: number, px: number, offset: number, lift: number) {
+  /** 웹캠에서 오려낸 내 모습을 3D 길 위에 세웁니다. over: 오려낸 그림이 자기 칸보다 더 넓은 만큼(+ 오른쪽, - 왼쪽) */
+  updateMe(cut: HTMLCanvasElement, base: { x: number; torso: number; foot: number } | null, aspect: number, over: number, px: number, offset: number, lift: number) {
     if (!cut.width || !base) return;
     if (!this.meTex || this.meTex.image !== cut || this.me.userData.w !== cut.width) {
       this.meTex?.dispose(); this.meTex = new THREE.CanvasTexture(cut); this.meTex.colorSpace = THREE.SRGBColorSpace; this.meTex.generateMipmaps = false; this.meTex.minFilter = THREE.LinearFilter;
@@ -188,8 +188,8 @@ export class World {
     }
     this.meTex.needsUpdate = true;
     const h = 0.56 / base.torso; // 화면 높이 1 이 3D 에서 몇 m 인지
-    this.me.scale.set(h * aspect, h, 1);
-    this.me.position.set(px - (base.x + offset * base.torso) * h, (base.foot - 0.5) * h + lift, 0);
+    this.me.scale.set(h * aspect * (1 + Math.abs(over)), h, 1);
+    this.me.position.set(px + (over / 2 * aspect - base.x - offset * base.torso) * h, (base.foot - 0.5) * h + lift, 0);
   }
 
   update(o: { dist: number; dt: number; time: number; px: number; jumpY: number; bodyH: number; view: ViewMode; speed: number; menu: boolean }) {

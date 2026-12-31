@@ -103,7 +103,7 @@ export class Player {
     const menu = ['title', 'setup', 'intro', 'result', 'final'].includes(mode);
     this.avatar.update({ world: show ? this.eye.world : null, run: st.run, airborne: st.airborne || this.jumpT >= 0, duck: st.duck, jumpY, dt, punch: st.punchAt, punchSide: st.punchSide, running: playing || mode === 'title', cadence: st.cadence, stepAt: st.stepAt, stepSide: st.stepSide });
     this.avatar.group.position.y = 0.02;
-    if (view === 'me') this.world.updateMe(this.eye.cutout, this.tracker.base, this.eye.aspect, this.px, st.offset, Math.max(0, jumpY - st.rise * 0.56));
+    if (view === 'me') this.world.updateMe(this.eye.cutout, this.tracker.base, this.eye.aspect, this.eye.part === 'full' ? 0 : (this.eye.wide.w / this.eye.region.w - 1) * (this.id ? -1 : 1), this.px, st.offset, Math.max(0, jumpY - st.rise * 0.56));
     this.world.update({ dist: o.dist, dt: mode === 'paused' ? 0 : dt, time: now / 1000, px: this.px, jumpY, bodyH: view === 'fps' ? (st.duck ? 0.25 : 0.85) : this.avatar.height, view, speed: playing ? o.speed : 0, menu });
   }
   private status() { const s = this.tracker.state; return !this.eye.landmarks ? '화면 안으로 들어와 주세요' : s.airborne ? '점프!' : s.duck ? '앉기' : s.lane ? (s.lane < 0 ? '왼쪽' : '오른쪽') : performance.now() - s.punchAt < 400 ? '펀치!' : s.run > 0.3 ? '달리는 중' : '서 있는 중'; }
@@ -113,7 +113,7 @@ export class Player {
     const v = this.cam.video, s = this.tracker.state, r = this.eye.region, a = this.eye.aspect; if (!r.w) return;
     const dw = Math.max(w, h * a), dh = dw / a, ox = (w - dw) / 2, oy = (h - dh) / 2;
     g.save(); g.translate(x0, 0); g.beginPath(); g.rect(0, 0, w, h); g.clip();
-    if (hideRoom && this.eye.cutoutVersion && !guide) { const bg = g.createLinearGradient(0, 0, 0, h); bg.addColorStop(0, '#2f6bff'); bg.addColorStop(1, '#19b7a6'); g.fillStyle = bg; g.fillRect(0, 0, w, h); g.drawImage(this.eye.cutout, ox, oy, dw, dh); }
+    if (hideRoom && this.eye.cutoutVersion && !guide) { const bg = g.createLinearGradient(0, 0, 0, h); bg.addColorStop(0, '#2f6bff'); bg.addColorStop(1, '#19b7a6'); g.fillStyle = bg; g.fillRect(0, 0, w, h); const c = this.eye.cutout, cw = c.width * r.w / this.eye.wide.w; g.drawImage(c, this.eye.part === 'right' ? c.width - cw : 0, 0, cw, c.height, ox, oy, dw, dh); }
     else { g.save(); g.translate(w, 0); g.scale(-1, 1); g.drawImage(v, r.x, 0, r.w, r.h, ox, oy, dw, dh); g.restore(); }
     const b = this.tracker.base;
     if (b && !guide) { // 왼쪽·가운데·오른쪽 자리 안내선

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { MotionTracker, POSES, poseScore, armAngles, legShape, type PoseDef, type PoseName, type Pt } from '../src/motion';
+import { judge } from '../src/course';
+import { MotionTracker, POSES, sameBody, poseScore, armAngles, legShape, type PoseDef, type PoseName, type Pt } from '../src/motion';
 const A = 4 / 3;
 /** 간단한 사람 모형. dx 는 본인 오른쪽(+), dy 는 위(+), 단위는 몸통 길이 */
 function body(o: { dx?: number; dy?: number; squat?: number; pose?: PoseName; upperOnly?: boolean; knee?: number; ankle?: number; tilt?: number; zoom?: number } = {}): Pt[] {
@@ -39,6 +40,22 @@ describe('동작 인식', () => {
     names.forEach((n) => expect(score(undefined, n), n).toBeLessThan(0.42));
   });
   it('사람이 사라지면 보이지 않음으로 처리한다', () => { const { feed } = ready(); expect(feed(null, 2).visible).toBe(false); });
+
+  it('크게 비켜서서 화면 밖으로 나가도 비킨 것으로 판정한다', () => { // 2026-12-31 사용자가 겪은 문제
+    const { m, feed } = ready(); feed(body({ dx: 1 }), 10); const tc = m.state.t + 600; feed(null, 25);
+    expect(judge({ id: 0, kind: 'blockL', d: 0 }, tc, tc + 200, m.history, -1e9)).toBe('perfect');
+    expect(judge({ id: 0, kind: 'blockR', d: 0 }, tc, tc + 200, m.history, -1e9)).toBe('miss');
+    feed(null, 60); expect(m.history.some((s) => s.t > tc + 1800)).toBe(false); // 오래 안 보이면 더 이어 주지 않는다
+  });
+  it('가운데에 있다가 사라진 것은 비킨 것이 아니다', () => { const { m, feed } = ready(); feed(body(), 10); const tc = m.state.t + 300; feed(null, 20); expect(judge({ id: 0, kind: 'blockL', d: 0 }, tc, tc + 200, m.history, -1e9)).toBe('miss'); });
+  it('옆 선수를 자기로 착각한 것을 가려낸다', () => {
+    const at = (x: number, home: number) => ({ x, torso: 100, home });
+    expect(sameBody(at(650, 320), at(-20, 320), at(640, 960))).toBe(true); // 화면 밖으로 나간 뒤 옆 선수로 건너뜀
+    expect(sameBody(at(640, 960), at(660, 960), at(-20, 320))).toBe(false); // 계속 따라가던 자기 몸
+    expect(sameBody(at(640, 320), null, at(640, 960))).toBe(true);
+    expect(sameBody(at(330, 320), at(325, 320), at(960, 960))).toBe(false);
+    expect(sameBody(at(330, 320), at(325, 320), at(340, 960))).toBe(false); // 착각한 쪽은 자기 자리에서 더 먼 쪽
+  });
 
   // 사용자가 실제로 겪은 문제 (2026-12-30)
   for (const upperOnly of [false, true]) {

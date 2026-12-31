@@ -5,7 +5,9 @@ import bpy, math, sys, os
 from mathutils import Vector as V
 out = sys.argv[sys.argv.index('--') + 1]
 SOFT = os.environ.get('SOFT')  # 발을 살짝만 드는 가벼운 제자리 뛰기 영상(0~3초 가만히, 3초부터 뛰기)
-FPS, DUR = (30, 9) if SOFT else (15, 30)
+SIDE = os.environ.get('SIDE')  # 2인 대결용: 좌우로 점점 크게 비켜서는 사람만 투명 배경으로 렌더링 (3초부터 2초마다 오른쪽, 왼쪽)
+AMPS = (.45, .6, .75, .9)
+FPS, DUR = (30, 9) if SOFT else (15, 19) if SIDE else (15, 30)
 LIFT, STEPS = (float(SOFT), 3.0) if SOFT else (.30, 2.6)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 S = bpy.context.scene
@@ -40,9 +42,11 @@ def bump(t, a, b, e=.3):  # a~b 사이에서 1, 앞뒤 e초 부드럽게
     f = lambda x: max(0, min(1, x)) ** 2 * (3 - 2 * max(0, min(1, x)))
     return f((t - a) / e) * (1 - f((t - b + e) / e))
 def pose(t):
+    if SIDE: t0, t = t, 0
     run = bump(t, 3, 99) if SOFT else bump(t, 4, 8); sq = bump(t, 13, 14.6, .35)
     jump = sum(max(0, 1 - ((t - c) / .3) ** 2) for c in (9.5, 11.5)) * .30
     dx = -.45 * bump(t, 16, 18, .4) + .45 * bump(t, 19, 21, .4)      # 본인 기준 오른쪽 = 화면 왼쪽(-X)
+    if SIDE: dx = sum((k * a) * bump(t0, 3 + 4 * i + o, 4.3 + 4 * i + o, .4) for i, a in enumerate(AMPS) for k, o in ((-1, 0), (1, 2)))
     up, tee = bump(t, 22, 24), bump(t, 25, 27); pr = bump(t, 28, 28.6, .15); pl = bump(t, 29, 29.6, .15)
     ph = t * STEPS * math.tau / 2
     c = V((dx, 0, .93 - .36 * sq + jump + .02 * run * abs(math.sin(ph))))
@@ -79,6 +83,10 @@ next(x for x in w.node_tree.nodes if x.type == 'BACKGROUND').inputs[1].default_v
 S.render.resolution_x, S.render.resolution_y = 480, 360; S.render.image_settings.file_format = 'JPEG'
 try: S.eevee.taa_render_samples = 8
 except Exception as e: print(e)
+if SIDE:
+    for o in [o for o in S.objects if o.type == 'MESH' and o.data.materials and o.data.materials[0].name in ('fl', 'wl')]: bpy.data.objects.remove(o)
+    cam.location.y = -3.3; S.render.resolution_x, S.render.resolution_y = 1280, 720
+    S.render.film_transparent = True; S.render.image_settings.file_format = 'PNG'; S.render.image_settings.color_mode = 'RGBA'
 part, parts = (int(x) for x in (sys.argv[-1].split('/') if '/' in sys.argv[-1] and sys.argv[-1][0].isdigit() else ('0', '1')))
 for f in range(part, FPS * DUR, parts):
-    put(f / FPS); S.render.filepath = os.path.join(out, f'{f:04d}.jpg'); bpy.ops.render.render(write_still=True)
+    put(f / FPS); S.render.filepath = os.path.join(out, f'{f:04d}' + ('.png' if SIDE else '.jpg')); bpy.ops.render.render(write_still=True)

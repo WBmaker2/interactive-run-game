@@ -46,7 +46,7 @@ async function syncMasks() { for (const p of players) await p.eye.setMasks(view 
 function seat(n: 1 | 2) {
   if (n === 2) second ??= new Player(1, cam, renderer, kit);
   players = n === 2 ? [players[0], second!] : [players[0]];
-  players[0].eye.part = n === 2 ? 'left' : 'full'; if (second) second.eye.part = 'right';
+  players[0].eye.part = n === 2 ? 'left' : 'full'; if (second) { second.eye.part = 'right'; second.eye.other = players[0].eye; } players[0].eye.other = n === 2 ? second!.eye : null;
   players.forEach((p) => { p.eye.reset(); p.tracker.resetCalibration(); });
   document.body.classList.toggle('duo', n === 2); $('#sides').replaceChildren(...players.map((p) => p.el));
   layout();
