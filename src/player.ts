@@ -83,7 +83,7 @@ export class Player {
   }
   private settle(ob: Obstacle, v: Verdict) {
     const gain = applyVerdict(this.tally, v, this.tracker.state.run); this.drawScore(); this.world.resolve(ob, v);
-    if (v === 'miss') { audio.sfx.miss(); this.pop('아쉬워요', '#ffffff'); return; }
+    if (v === 'miss') { audio.sfx.miss(); const h = this.tracker.history, half = (ob.kind === 'lowL' || ob.kind === 'lowR') && !h.some((s) => s.low && s.t > h.at(-1)!.t - 420); this.pop(half ? '더 낮게!' : '아쉬워요', '#ffffff'); return; }
     if (ob.kind === 'bot') audio.sfx.punch();
     if (v === 'perfect') { audio.sfx.perfect(this.tally.combo); this.pop(`완벽! +${gain}`, '#ffd23f'); this.world.burst(this.world.player.position.clone().setY(1.6), 16); }
     else { audio.sfx.good(); this.pop(`좋아요 +${gain}`, '#7df5df'); }

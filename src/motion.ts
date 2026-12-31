@@ -30,7 +30,7 @@ export const POSE_NAMES = Object.keys(POSES) as PoseName[];
 export const zeroPoses = (v = 0) => Object.fromEntries(POSE_NAMES.map((n) => [n, v])) as Record<PoseName, number>;
 export const flipArms = (a: Arms): Arms => [a[2], a[3], a[0], a[1]];
 export interface Sample {
-  t: number; airborne: boolean; duck: boolean; lane: Lane; offset: number;
+  t: number; airborne: boolean; duck: boolean; /** 무릎만 굽힌 것이 아니라 제대로 앉음 */ low: boolean; lane: Lane; offset: number;
   poses: Record<PoseName, number>;
 }
 export interface MotionState extends Sample {
@@ -40,7 +40,7 @@ export interface MotionState extends Sample {
   jumpAt: number; punchAt: number; punchSide: 'R' | 'L';
 }
 export const T = {
-  /** 발목이 보일 때 / 안 보일 때 점프로 인정하는 어깨 상승량(몸통 길이 기준) */ jump: 0.2, jumpNoFeet: 0.26, foot: 0.13, jumpExit: 0.1, jumpMaxMs: 800, center: 0.3, dead: 0.15, duck: 0.32, duckExit: 0.2, lane: 0.55, laneExit: 0.33, /** 옆으로 나가 안 보여도 비킨 것으로 이어 주는 시간 */ outMs: 1800, /** 걸음으로 인정하는 양발 높이 차이(발목 절반 + 무릎) */ step: 0.07,
+  /** 발목이 보일 때 / 안 보일 때 점프로 인정하는 어깨 상승량(몸통 길이 기준) */ jump: 0.2, jumpNoFeet: 0.26, foot: 0.13, jumpExit: 0.1, jumpMaxMs: 800, center: 0.3, dead: 0.15, duck: 0.32, duckExit: 0.2, /** '제대로 앉음': 어깨와 엉덩이가 함께 내려온 정도 */ low: 0.45, lowHip: 0.3, lane: 0.55, laneExit: 0.33, /** 옆으로 나가 안 보여도 비킨 것으로 이어 주는 시간 */ outMs: 1800, /** 걸음으로 인정하는 양발 높이 차이(발목 절반 + 무릎) */ step: 0.07,
 };
 const I = { nose: 0, shL: 11, shR: 12, elL: 13, elR: 14, wrL: 15, wrR: 16, hipL: 23, hipR: 24, knL: 25, knR: 26, anL: 27, anR: 28 };
 const vis = (p?: Pt) => (p?.visibility ?? 1) > 0.5;
@@ -61,7 +61,7 @@ export interface Base { x: number; sh: number; hip: number; torso: number; foot:
 
 export function newState(): MotionState {
   return {
-    t: 0, visible: false, airborne: false, duck: false, lane: 0, offset: 0, rise: 0, run: 0,
+    t: 0, visible: false, airborne: false, duck: false, low: false, lane: 0, offset: 0, rise: 0, run: 0,
     poses: zeroPoses(), steps: 0, jumps: 0, squats: 0, punches: 0,
     stepAt: -1e9, stepSide: 'R', cadence: 0, jumpAt: -1e9, punchAt: -1e9, punchSide: 'R',
   };
@@ -132,7 +132,7 @@ export class MotionTracker {
       const med = (f: (b: Body) => number) => this.calib.map((c) => f(c.b)).sort((x, y) => x - y)[this.calib.length >> 1];
       this.base = { x: 0 /* 카메라 가운데 = 길 가운데 */, sh: med((v) => v.sh), hip: med((v) => v.hip), torso: med((v) => v.torso), foot: med((v) => v.foot), legs: b.legs };
       this.calib = []; this.s = null; this.bobMean = this.base.sh; this.stepTimes = []; this.history = []; this.recent = [];
-      Object.assign(this.state, { airborne: false, duck: false, lane: 0, rise: 0 });
+      Object.assign(this.state, { airborne: false, duck: false, low: false, lane: 0, rise: 0 });
     }
     return clamp(p, 0, 1);
   }
@@ -142,7 +142,7 @@ export class MotionTracker {
     st.visible = !!lm && vis(lm[I.shL]) && vis(lm[I.shR]);
     if (!st.visible || !lm || !base) {
       // 크게 비켜서서 화면 밖으로 나간 동안에도 비킨 쪽에 있는 것으로 이어서 기록합니다.
-      if (base && st.lane !== 0 && t - st.t < T.outMs) { this.history.push({ t, airborne: false, duck: false, lane: st.lane, offset: st.offset, poses: zeroPoses() }); }
+      if (base && st.lane !== 0 && t - st.t < T.outMs) { this.history.push({ t, airborne: false, duck: false, low: false, lane: st.lane, offset: st.offset, poses: zeroPoses() }); }
       return st;
     }
     const dt = clamp((t - st.t) / 1000, 0.001, 0.2);
@@ -159,6 +159,7 @@ export class MotionTracker {
       st.duck = false; // 일어난 직후에는 선 자세를 '평소 높이'로 삼아, 일어서는 동작을 점프로 세지 않습니다.
       this.recent = Array.from({ length: 12 }, (_, i) => ({ t: t - (11 - i) * 33, sh: base.sh, hip: base.hip, foot: base.foot, width: s.width }));
     }
+    st.low = st.duck && -rise > T.low && (!s.hips || (s.hip - base.hip) / base.torso > T.lowHip);
     if (st.duck) this.duckSince ||= t; else this.duckSince = 0;
 
     st.offset = (s.x - base.x) / base.torso;
@@ -188,8 +189,8 @@ export class MotionTracker {
   }
 
   record() {
-    const { t, airborne, duck, lane, offset, poses } = this.state;
-    this.history.push({ t, airborne, duck, lane, offset, poses });
+    const { t, airborne, duck, low, lane, offset, poses } = this.state;
+    this.history.push({ t, airborne, duck, low, lane, offset, poses });
     while (this.history.length && t - this.history[0].t > 1600) this.history.shift();
   }
 

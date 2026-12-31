@@ -78,6 +78,12 @@ describe('동작 인식', () => {
     const b = ready(); b.feed(body(), 30); b.feed(body({ squat: 0.7 }), 12); b.feed(body({ squat: 0.3 }), 3); b.feed(body(), 12); b.feed(body({ dy: 0.45 }), 8); expect(b.m.state).toMatchObject({ jumps: 1, squats: 1 });
   });
   it('앉은 채로 옆으로 비켜서면 두 동작이 함께 읽힌다', () => { const { feed } = ready(); feed(body(), 20); for (const k of [1, -1]) { expect(feed(body({ squat: 0.6, dx: 0.8 * k }), 12)).toMatchObject({ duck: true, lane: k }); feed(body(), 20); } });
+  it('제대로 앉은 것과 무릎만 살짝 굽힌 것을 구분한다', () => { // 2026-12-31 사용자가 겪은 문제
+    const at = (squat: number, dx = 0.8) => { const { feed } = ready(); feed(body(), 20); return feed(body({ squat, dx }), 6).low; };
+    expect([0, 0.25, 0.38].map((q) => at(q))).toEqual([false, false, false]); expect([0.55, 0.7, 0.9].map((q) => at(q))).toEqual([true, true, true]);
+    const { feed } = ready(); feed(body(), 20); const bow = body({ squat: 0.6 }); for (const i of [23, 24]) bow[i] = body()[i]; expect(feed(bow, 6).low).toBe(false); // 허리만 숙임
+    const u = ready({ upperOnly: true }); u.feed(body({ upperOnly: true }), 20); expect(u.feed(body({ upperOnly: true, squat: 0.7 }), 8).low).toBe(true);
+  });
   it('공중 상태가 계속 이어지지 않는다', () => { const { feed } = ready(); expect(feed(body({ dy: 0.5 }), 45).airborne).toBe(false); });
   it('앉았다 일어나는 것은 점프가 아니다', () => { const { m, feed } = ready(); feed(body({ squat: 0.7 }), 60); feed(body(), 30); expect(m.state.jumps).toBe(0); });
   it('깊이 앉았다가 바로 뛰어오르는 점프는 인정한다', () => { const { m, feed } = ready(); feed(body({ squat: 0.5 }), 8); feed(body({ squat: 0.1 }), 2); feed(body({ dy: 0.45 }), 7); expect(m.state.jumps).toBe(1); });

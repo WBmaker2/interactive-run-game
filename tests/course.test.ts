@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ACTION, LEVELS, settled, SETTLE, sway, applyVerdict, buildCourse, judge, newTally, poseDeck, SPRINT, stars, TILE, totals, winner, wins, type Obstacle } from '../src/course';
 import { POSE_NAMES, zeroPoses, type Sample } from '../src/motion';
 const zero = zeroPoses();
-const hist = (f: (t: number) => Partial<Sample>): Sample[] => Array.from({ length: 60 }, (_, i) => { const t = 4000 + i * 33; return { t, airborne: false, duck: false, lane: 0 as const, offset: 0, poses: zero, ...f(t) }; });
+const hist = (f: (t: number) => Partial<Sample>): Sample[] => Array.from({ length: 60 }, (_, i) => { const t = 4000 + i * 33; return { t, airborne: false, duck: false, low: false, lane: 0 as const, offset: 0, poses: zero, ...f(t) }; });
 const ob = (kind: Obstacle['kind'], pose?: 'Y'): Obstacle => ({ id: 0, kind, d: 0, pose });
 const NONE = -1e9;
 
@@ -80,8 +80,12 @@ describe('미션 구성', () => {
     expect(settled(w, 100 - (SETTLE + 0.1) * 10, 10)).toBe(false); expect(settled({ ...w, move: false }, 0, 10)).toBe(true);
   });
   it('앉아서 옆으로는 두 동작을 함께 해야 한다', () => {
-    const j = (s: Partial<Sample>) => judge(ob('lowL'), 5000, 5200, hist(() => s), NONE);
-    expect(j({ duck: true, lane: 1 })).toBe('perfect'); expect(j({ duck: true, lane: -1 })).toBe('miss'); expect(j({ duck: true })).toBe('miss'); expect(j({ lane: 1 })).toBe('miss');
+    const sit = { duck: true, low: true }, j = (s: Partial<Sample>) => judge(ob('lowL'), 5000, 5200, hist(() => s), NONE);
+    expect(j({ ...sit, lane: 1 })).toBe('perfect'); expect(j({ ...sit, lane: -1 })).toBe('miss'); expect(j(sit)).toBe('miss');
+    expect(j({ duck: true, lane: 1 })).toBe('miss'); // 무릎만 살짝 굽힘 (2026-12-31 사용자가 겪은 문제)
+    const until = (end: number) => judge(ob('lowL'), 5000, 5200, hist((t) => ({ lane: 1, ...(t < end ? sit : {}) })), NONE);
+    expect(until(4650)).toBe('miss'); expect(until(4850)).toBe('good'); expect(until(5100)).toBe('perfect'); // 벽에 닿기 전에 일어서면 실패
+ expect(j({ lane: 1 })).toBe('miss');
   });
   it('신체 모양은 모두 한 번씩 나오기 전에는 되풀이되지 않는다', () => {
     const next = poseDeck(), a = POSE_NAMES.map(next); expect(new Set(a).size).toBe(POSE_NAMES.length); expect(next()).not.toBe(a.at(-1));

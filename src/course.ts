@@ -95,11 +95,10 @@ export function judge(o: Obstacle, tc: number, now: number, hist: Sample[], punc
       if (within(-130, 130).some(f)) return 'perfect';
       return within(-420, LATE).some(f) ? 'good' : 'miss';
     }
-    case 'duckL': case 'duckR': { // 앉기와 비켜서기를 같은 순간에
+    case 'duckL': case 'duckR': { // 벽을 지나는 순간에 제대로 앉은 채로 비켜서 있어야 합니다.
       if (!over) return null;
-      const need = ACTION[o.kind] === 'duckL' ? -1 : 1, f = (s: Sample) => s.duck && s.lane === need;
-      if (within(-130, 130).some(f)) return 'perfect';
-      return within(-420, LATE).some(f) ? 'good' : 'miss';
+      const need = ACTION[o.kind] === 'duckL' ? -1 : 1, n = (a: number, b: number) => within(a, b).filter((s) => s.low && s.lane === need).length;
+      return n(-130, 130) >= 2 ? 'perfect' : n(-220, LATE) >= 2 ? 'good' : 'miss';
     }
     case 'left': case 'right': {
       if (!over) return null;

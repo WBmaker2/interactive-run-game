@@ -7,8 +7,10 @@ out = sys.argv[sys.argv.index('--') + 1]
 SOFT = os.environ.get('SOFT')  # 발을 살짝만 드는 가벼운 제자리 뛰기 영상(0~3초 가만히, 3초부터 뛰기)
 SIDE = os.environ.get('SIDE')  # 2인 대결용: 좌우로 점점 크게 비켜서는 사람만 투명 배경으로 렌더링 (3초부터 2초마다 오른쪽, 왼쪽)
 MIX = os.environ.get('MIX')  # 연속·복합 동작: 4 점프 → 5.15 앉기, 8 앉아서 오른쪽, 11 앉아서 왼쪽, 13.5 오른쪽 → 14.65 점프
+STAND = os.environ.get('STAND')  # 앉지 않고 비켜서기만 하는 사람과 정말 앉는 사람 구분용. 3초부터 3초마다 (좌우, 앉은 정도, 몸 기울임, 뒤로 물러남)
+MOVES = ((-1, 0, 0, 0), (1, .25, .25, 0), (-1, .35, .40, 0), (1, .2, .3, .5), (-1, .65, .1, 0), (1, .8, 0, 0), (-1, 1, 0, 0), (1, 1.2, 0, 0))
 AMPS = (.45, .6, .75, .9)
-FPS, DUR = (30, 9) if SOFT else (15, 19) if SIDE else (15, 17) if MIX else (15, 30)
+FPS, DUR = (30, 9) if SOFT else (15, 19) if SIDE else (15, 17) if MIX else (15, 27) if STAND else (15, 30)
 LIFT, STEPS = (float(SOFT), 3.0) if SOFT else (.30, 2.6)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 S = bpy.context.scene
@@ -50,17 +52,21 @@ def pose(t):
     if MIX:
         run = 0; sq = max(bump(t, 4.75, 5.7), bump(t, 7.4, 8.6), bump(t, 10.4, 11.6)); jump = sum(max(0, 1 - ((t - c) / .3) ** 2) for c in (4, 14.65)) * .30
         dx = -.45 * bump(t, 7.4, 8.6, .4) + .45 * bump(t, 10.4, 11.6, .4) - .45 * bump(t, 12.9, 13.95, .4); t = 0
+    lean = back = 0
+    if STAND:
+        run = jump = 0; k = [(m, bump(t, 3 + 3 * i, 4.6 + 3 * i, .4)) for i, m in enumerate(MOVES)]; t = 0
+        dx, sq, lean, back = (sum(f(m) * w for m, w in k) for f in (lambda m: m[0] * .5, lambda m: m[1], lambda m: m[0] * m[2], lambda m: m[3]))
     if SIDE: dx = sum((k * a) * bump(t0, 3 + 4 * i + o, 4.3 + 4 * i + o, .4) for i, a in enumerate(AMPS) for k, o in ((-1, 0), (1, 2)))
     up, tee = bump(t, 22, 24), bump(t, 25, 27); pr = bump(t, 28, 28.6, .15); pl = bump(t, 29, 29.6, .15)
     ph = t * STEPS * math.tau / 2
-    c = V((dx, 0, .93 - .36 * sq + jump + .02 * run * abs(math.sin(ph))))
-    J = {'hip': c, 'ch': c + V((0, -.06 * sq, .46))}
+    c = V((dx, back, .93 - .36 * sq + jump + .02 * run * abs(math.sin(ph))))
+    J = {'hip': c, 'ch': c + V((.46 * math.sin(lean), -.06 * sq, .46 * math.cos(lean)))}
     for s, k in (('R', -1), ('L', 1)):
         J['sh' + s] = J['ch'] + V((k * .185, 0, .0)); J['hp' + s] = c + V((k * .095, 0, -.02))
         lift = run * max(0, math.sin(ph + (0 if k < 0 else math.pi))) * LIFT
-        J['an' + s] = V((dx + k * (.11 + .06 * sq), 0 + lift * .35, .08 + jump * 1.0 + lift))
+        J['an' + s] = V((dx + k * (.11 + .06 * sq), back + lift * .35, .08 + jump * 1.0 + lift))
         J['kn' + s] = ik(J['hp' + s], J['an' + s], .43, .43, V((k * .15, -1, 0)))
-        w = V((k * .27, -.05, c.z - .02))
+        w = V((k * .27, back - .05, c.z - .02))
         sw = math.sin(ph + (math.pi if k < 0 else 0)) * run
         w = w.lerp(J['sh' + s] + V((k * .06, -.25, -.22 + .12 * sw)), max(run, sq)); w.x += 0 if max(run, sq) > .5 else dx
         w = w.lerp(J['sh' + s] + V((k * .22, 0, .48)), up); w = w.lerp(J['sh' + s] + V((k * .54, 0, 0)), tee)
