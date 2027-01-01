@@ -174,8 +174,20 @@ h3 { font: 400 26px/1.2 var(--display); margin: 18px 0 8px; }
 #rows button { border: 3px solid var(--ink); border-radius: 12px; background: #fff; font-size: 24px; line-height: 1; cursor: pointer; } #rows button:hover { background: #ffe1da; }
 details { margin: 16px 0; font-size: 18px; } summary { cursor: pointer; font-size: 20px; } details textarea { margin: 10px 0; resize: vertical; }
 @media (max-width: 640px) { .heads { display: none; } #rows li { grid-template-columns: 1fr 1fr 44px; } #rows li input:first-child { grid-column: 1 / -1; } }
-.quizzing #stage { max-width: calc(21vw - 34px); word-break: keep-all; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: -4px; padding: 4px; }
-.quizzing.duo #stage { max-width: calc(32vw - 34px); }
-@media (max-width: 760px) { .quizzing #stage, .quizzing.duo #stage { max-width: 62vw; } }
+.named #stage { max-width: calc(21vw - 34px); word-break: keep-all; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: -4px; padding: 4px; }
+.named.duo #stage { max-width: calc(32vw - 34px); }
+@media (max-width: 760px) { .named #stage, .named.duo #stage { max-width: 62vw; } }
 /* 대장 로봇 얼굴을 가리지 않게 안내를 옆으로 비킵니다. */
 body:not(.duo) .cue.boss { left: 27%; }
+/* ---------- 수업용 모드 ---------- */
+.groups, .gcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px 20px; margin: 18px 0 10px; }
+.groups > div { border-top: 4px solid var(--ink); padding-top: 8px; } .groups strong { font: 400 24px/1.2 var(--display); overflow-wrap: anywhere; } .groups > div > div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.groups button { border: 3px solid var(--ink); border-radius: 12px; background: #fff; padding: 4px 10px 6px; font-size: 18px; cursor: pointer; } .groups button:hover { background: #fff3c4; }
+.groups button small { display: block; font-size: 14px; } .groups .done { background: var(--teal); cursor: default; } .groups button.done:hover { background: var(--teal); } .groups .skip { border-style: dashed; color: #5d6280; }
+.klass select { font-size: 19px; } .klass .opts { margin-bottom: 4px; } .klass label.opt { display: block; }
+.gcard > div { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: 8px; margin-bottom: 8px; } .gcard button { border: 3px solid var(--ink); border-radius: 12px; background: #fff; font-size: 24px; line-height: 1; cursor: pointer; } .gcard button:hover { background: #ffe1da; } .gcard textarea { resize: vertical; }
+.klass details .row { align-items: center; }
+.stretch { text-align: center; } .stretch .row { justify-content: center; } .stretch h2 { font-size: clamp(36px, 5vw, 64px); }
+.figure { position: relative; margin: 8px auto 20px; width: min(36vh, 360px); } .figure svg { width: 100%; height: min(36vh, 360px); display: block; } .figure .flip { display: block; transform: scaleX(-1); } .figure strong { position: absolute; right: -90px; top: 0; font: 400 72px/1 var(--display); color: #c93a22; }
+@media (max-width: 640px) { .figure strong { right: -20px; } }
+.klass .small .btn { padding: 6px 14px 8px; font-size: 18px; box-shadow: 0 4px 0 var(--ink); } .klass .hint + .row { margin-top: 12px; }

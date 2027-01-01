@@ -23,6 +23,8 @@ export class Camera {
     }
     await v.play();
   }
+  /** 카메라가 켜져 있는지 */
+  get live() { return !!this.stream?.active; }
   stop() { this.stream?.getTracks().forEach((t) => t.stop()); this.stream = null; this.video.srcObject = null; }
   async devices() { return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'); }
 }

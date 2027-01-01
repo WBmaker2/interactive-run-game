@@ -55,8 +55,8 @@ export function makeQuestions(subject: Subject, seed: number, count = QUIZ_COUNT
   return place([...out.values()], r);
 }
 /** 직접 만든 문제: 모두 한 번씩, 순서를 섞어서 냅니다. */
-export function packQuestions(p: Pack, seed: number): Question[] {
-  const r = rng(seed), mixed = p.items.map((i) => ({ i, o: r() })).sort((a, b) => a.o - b.o).map((v) => v.i);
+export function packQuestions(p: Pack, seed: number, /** 이만큼만(묶음이 더 작으면 모두) */ count = Infinity): Question[] {
+  const r = rng(seed), mixed = p.items.map((i) => ({ i, o: r() })).sort((a, b) => a.o - b.o).map((v) => v.i).slice(0, count);
   return place(mixed.map(({ q, a, x }) => { const others = p.items.map((o) => o.a).filter((v) => v !== a); return { q, ask: '', right: a, wrong: x || others[Math.floor(r() * others.length)] }; }), r);
 }
 export const solution = (q: Question) => (q.answer < 0 ? q.left : q.right);
@@ -69,4 +69,4 @@ export function layQuiz(questions: Question[], lv: Level, pace: Pace): { obstacl
   const obstacles = questions.map((quiz, id): Obstacle => ({ id, kind: 'quiz', d: (d += readTime(quiz) * PACE[pace] * speed), quiz }));
   return { obstacles, length: d + speed * 2, speed };
 }
-export const buildQuiz = (subject: Subject, pace: Pace, seed: number) => layQuiz(makeQuestions(subject, seed), SUBJECTS[subject].level, pace);
+export const buildQuiz = (subject: Subject, pace: Pace, seed: number, count = QUIZ_COUNT) => layQuiz(makeQuestions(subject, seed, count), SUBJECTS[subject].level, pace);
