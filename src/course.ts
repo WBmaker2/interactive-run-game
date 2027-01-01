@@ -1,13 +1,14 @@
 /** 코스 생성과 판정·점수. 화면과 무관한 순수 로직입니다. */
+import type { Question } from './quiz';
 import { POSE_NAMES, type PoseName, type Sample } from './motion';
 
-export type Action = 'jump' | 'duck' | 'left' | 'right' | 'pose' | 'punch' | 'run' | 'duckL' | 'duckR';
-export type Kind = 'hurdle' | 'spikes' | 'gap' | 'blockL' | 'blockR' | 'face' | 'laser' | 'pose' | 'bot' | 'sprint' | 'lowL' | 'lowR';
+export type Action = 'jump' | 'duck' | 'left' | 'right' | 'pose' | 'punch' | 'run' | 'duckL' | 'duckR' | 'quiz';
+export type Kind = 'hurdle' | 'spikes' | 'gap' | 'blockL' | 'blockR' | 'face' | 'laser' | 'pose' | 'bot' | 'sprint' | 'lowL' | 'lowR' | 'quiz';
 export type Verdict = 'perfect' | 'good' | 'miss';
-export interface Obstacle { id: number; kind: Kind; d: number; pose?: PoseName; /** 포즈 좌우 뒤집기 */ flip?: boolean; /** 뛰기 구간의 시작 위치와 구간 안에서 뛴 걸음 수 */ start?: number; count?: number; /** 좌우로 움직이다가 가까이 와서 멈추는 벽 */ move?: boolean; /** 연속 장애물의 첫 번째 / 두 번째 */ chain?: 1 | 2; verdict?: Verdict }
+export interface Obstacle { id: number; kind: Kind; d: number; pose?: PoseName; /** 포즈 좌우 뒤집기 */ flip?: boolean; /** 뛰기 구간의 시작 위치와 구간 안에서 뛴 걸음 수 */ start?: number; count?: number; /** 좌우로 움직이다가 가까이 와서 멈추는 벽 */ move?: boolean; /** 연속 장애물의 첫 번째 / 두 번째 */ chain?: 1 | 2; /** 정답 문의 문제 */ quiz?: Question; verdict?: Verdict }
 /** lowL·lowR 은 막힌 쪽 이름입니다. lowL 은 왼쪽이 막혀 오른쪽 아래 구멍으로 지나갑니다. */
 export const ACTION: Record<Kind, Action> = {
-  hurdle: 'jump', spikes: 'jump', gap: 'jump', blockL: 'right', blockR: 'left', face: 'duck', laser: 'duck', pose: 'pose', bot: 'punch', sprint: 'run', lowL: 'duckR', lowR: 'duckL',
+  hurdle: 'jump', spikes: 'jump', gap: 'jump', blockL: 'right', blockR: 'left', face: 'duck', laser: 'duck', pose: 'pose', bot: 'punch', sprint: 'run', lowL: 'duckR', lowR: 'duckL', quiz: 'quiz',
 };
 /** 뛰기 미션: 정해진 시간 동안 제자리에서 뛴 걸음 수로 판정 */
 export const SPRINT = { seconds: 4.5, perfect: 8, good: 4 };
@@ -100,9 +101,9 @@ export function judge(o: Obstacle, tc: number, now: number, hist: Sample[], punc
       const a = ACTION[o.kind], need = a === 'duck' ? null : a === 'duckL' ? -1 : 1, n = (a: number, b: number) => within(a, b).filter((s) => s.low && (need === null || s.lane === need)).length;
       return n(-130, 130) >= 2 ? 'perfect' : n(-220, LATE) >= 2 ? 'good' : 'miss';
     }
-    case 'left': case 'right': {
+    case 'left': case 'right': case 'quiz': {
       if (!over) return null;
-      const need = ACTION[o.kind] === 'left' ? -1 : 1;
+      const need = o.quiz ? o.quiz.answer : ACTION[o.kind] === 'left' ? -1 : 1;
       const near = within(-160, LATE);
       if (!near.some((s) => s.lane === need)) return 'miss';
       return within(-330, -120).some((s) => s.lane === need) ? 'perfect' : 'good';
@@ -154,8 +155,8 @@ export class Tempo {
   }
   /** 다음 단계는 그 자체로 빨라지므로, 바뀐 만큼의 절반만 이어 갑니다. */
   next() { this.rate = 1 + (this.rate - 1) / 2; this.recent = []; }
-  /** 다음 장애물 앞에서 쓸 속도 배율. 연속 장애물, 뛰기 구간, 움직이는 벽은 시간이 빠듯해 더 빨라지지 않게 합니다. */
-  at(next?: Obstacle) { return next && (next.chain || next.move || next.kind === 'sprint') ? Math.min(1, this.rate) : this.rate; }
+  /** 다음 장애물 앞에서 쓸 속도 배율. 연속 장애물, 뛰기 구간, 움직이는 벽, 퀴즈는 시간이 빠듯해 더 빨라지지 않게 합니다. */
+  at(next?: Obstacle) { return next && (next.chain || next.move || next.kind === 'sprint' || next.kind === 'quiz') ? Math.min(1, this.rate) : this.rate; }
 }
 
 /** 동작 하나만 골라 천천히 연습하는 짧은 코스 */

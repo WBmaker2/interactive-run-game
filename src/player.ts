@@ -4,10 +4,11 @@ import { Avatar } from './avatar';
 import * as audio from './audio';
 import { ACTION, SPRINT, applyVerdict, settled, judge, newTally, type Action, type Obstacle, type Verdict } from './course';
 import { flipArms, MotionTracker, POSES, T, type PoseDef, type PoseName } from './motion';
+import { solution } from './quiz';
 import { PoseEye, type Camera } from './pose';
 import { drawPoseFigure, World, type Kit, type ViewMode } from './world';
 
-const LABEL: Record<Action, [string, string]> = { jump: ['점프!', '#2f6bff'], duck: ['앉아!', '#a63df5'], left: ['왼쪽!', '#e0357f'], right: ['오른쪽!', '#0f9d6b'], pose: ['포즈!', '#e58a00'], punch: ['펀치!', '#ff5a3c'], run: ['뛰어!', '#d9480f'], duckL: ['앉아서 왼쪽!', '#a63df5'], duckR: ['앉아서 오른쪽!', '#a63df5'] };
+const LABEL: Record<Action, [string, string]> = { jump: ['점프!', '#2f6bff'], duck: ['앉아!', '#a63df5'], left: ['왼쪽!', '#e0357f'], right: ['오른쪽!', '#0f9d6b'], pose: ['포즈!', '#e58a00'], punch: ['펀치!', '#ff5a3c'], run: ['뛰어!', '#d9480f'], duckL: ['앉아서 왼쪽!', '#a63df5'], duckR: ['앉아서 오른쪽!', '#a63df5'], quiz: ['정답 쪽으로!', '#1c2250'] };
 export const NAMES = ['왼쪽 선수', '오른쪽 선수'];
 
 export function icon(a: Action | 'look', color = '#1c2250', pose: PoseName = 'Y', flip = false) {
@@ -75,7 +76,13 @@ export class Player {
     }
     this.pending = this.pending.filter((p) => !p.ob.verdict);
     const up = obs.find((o) => !o.verdict && o.d > dist - 1), cue = this.$('.cue');
-    if (up && (up.start ?? up.d) - dist < sp * 1.75) {
+    if (up?.quiz && up.d - dist < sp * 5.6) { // 퀴즈는 일찍부터 크게 보여 줍니다.
+      if (this.cueFor !== up.id) {
+        this.cueFor = up.id; const { q, ask, left, right } = up.quiz, [l, m, r] = [left, q, right].map((t) => { const e = document.createElement('b'); e.textContent = t; return e.outerHTML; });
+        cue.innerHTML = `<div class="q">${m}<small>${ask}</small></div><div class="pick"><span>${icon('left', '#fff')}${l}</span><span>${r}${icon('right', '#fff')}</span></div>`; cue.style.background = ''; cue.className = 'cue quiz on'; if (!this.id) audio.sfx.cue();
+      }
+      cue.querySelectorAll('.pick span').forEach((e, i) => e.classList.toggle('on', st.lane === (i ? 1 : -1)));
+    } else if (up && !up.quiz && (up.start ?? up.d) - dist < sp * 1.75) {
       const wait = !settled(up, dist, this.base), key = up.id + (wait ? 0.5 : 0);
       if (this.cueFor !== key) {
         this.cueFor = key; const a = ACTION[up.kind], [t, c] = wait ? ['잘 봐!', '#3b4270'] : LABEL[a], then = up.chain === 1 ? ACTION[obs[up.id + 1].kind] : null;
@@ -88,10 +95,10 @@ export class Player {
   }
   private settle(ob: Obstacle, v: Verdict) {
     const gain = applyVerdict(this.tally, v, this.tracker.state.run); this.drawScore(); this.world.resolve(ob, v); this.onVerdict?.(v);
-    if (v === 'miss') { audio.sfx.miss(); const h = this.tracker.history, half = ACTION[ob.kind].startsWith('duck') && !h.some((s) => s.low && s.t > h.at(-1)!.t - 420); this.pop(half ? '더 낮게!' : '아쉬워요', '#ffffff'); return; }
+    if (v === 'miss') { audio.sfx.miss(); const h = this.tracker.history, half = ACTION[ob.kind].startsWith('duck') && !h.some((s) => s.low && s.t > h.at(-1)!.t - 420); this.pop(ob.quiz ? `정답은 ${solution(ob.quiz)}` : half ? '더 낮게!' : '아쉬워요', '#ffffff'); return; }
     if (ob.kind === 'bot') audio.sfx.punch();
-    if (v === 'perfect') { audio.sfx.perfect(this.tally.combo); this.pop(`완벽! +${gain}`, '#ffd23f'); this.world.burst(this.world.player.position.clone().setY(1.6), 16); }
-    else { audio.sfx.good(); this.pop(`좋아요 +${gain}`, '#7df5df'); }
+    if (v === 'perfect') { audio.sfx.perfect(this.tally.combo); this.pop(`${ob.quiz ? '정답!' : '완벽!'} +${gain}`, '#ffd23f'); this.world.burst(this.world.player.position.clone().setY(1.6), 16); }
+    else { audio.sfx.good(); this.pop(`${ob.quiz ? '정답!' : '좋아요'} +${gain}`, '#7df5df'); }
   }
 
   /** 매 프레임: 거울, 캐릭터, 3D 화면 */

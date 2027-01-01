@@ -18,7 +18,7 @@ describe('기록과 배지', () => {
     for (let i = 1; i < 5; i++) addStage(r, i, tally({ perfect: 6, miss: 4, score: 1 })); expect(award(r, D)).toEqual(['all']);
     for (let i = 1; i < 5; i++) addStage(r, i, tally({ perfect: 9, score: 1 })); expect(award(r, D)).toEqual(['allStars']);
     for (const d of Object.keys(DRILLS) as Drill[]) { expect(award(r, D)).toEqual([]); addDrill(r, d, tally({ miss: 8 })); addDrill(r, d, tally({ good: 1 })); } expect(award(r, D)).toEqual(['drills']);
-    expect(award(r, D, { stage: tally({ perfect: 20, best: 20 }) })).toEqual(['combo20']); expect(Object.keys(r.badges).sort()).toEqual([...BADGE_IDS].sort());
+    expect(award(r, D, { stage: tally({ perfect: 20, best: 20 }) })).toEqual(['combo20']); expect(Object.keys(r.badges).sort()).toEqual(BADGE_IDS.filter((b) => !b.startsWith('quiz')).sort());
   });
   it('가만히 서 있기만 하면 완주 배지를 주지 않는다', () => { const r = emptyRecords(), t = tally({ miss: 14 }); addStage(r, 0, t); expect(award(r, D, { stage: t })).toEqual([]); });
   it('저장한 것을 그대로 읽고, 깨진 기록은 버린다', () => {

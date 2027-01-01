@@ -7,7 +7,8 @@ import { ACTION, DRILLS, LEVELS, Tempo, buildCourse, poseDeck, stars, totals, wi
 import { icon, NAMES, Player } from './player';
 import { FIT } from './motion';
 import { Camera } from './pose';
-import { addDrill, addMoves, addStage, award, BADGE_IDS, BADGES, emptyRecords, MOVES, parseRecords, type Badge } from './records';
+import { addDrill, addMoves, addQuiz, addStage, award, BADGE_IDS, BADGES, emptyRecords, MOVES, parseRecords, type Badge } from './records';
+import { buildQuiz, QUIZ_COUNT, solution, SUBJECT_IDS, SUBJECTS, type Subject } from './quiz';
 import { createRenderer, Kit, type ViewMode } from './world';
 
 const $ = <E extends HTMLElement = HTMLElement>(s: string) => document.querySelector<E>(s)!;
@@ -24,10 +25,12 @@ let view = store.get('view', 'avatar') as ViewMode, pace = store.get('pace', 'no
 let level = 0, course = buildCourse(LEVELS[0], 'normal', 1), dist = 0;
 /** 처음 화면에서 고른 시작 단계, 연습 중인 동작(연습이 아니면 null), 준비 자세까지 마쳤는지 */
 let from = 0, drill: Drill | null = null, set = false;
+/** 퀴즈 달리기 중인 과목(아니면 null)과 고른 사람 수 */
+let quiz: Subject | null = null, quizSeats: 1 | 2 = 1;
 /** 자동 난이도. 대결에서는 두 선수의 빠르기가 같아야 하므로 쓰지 않습니다. */
 let auto = store.get('auto', '1') === '1', tempo = new Tempo(), speed = 0;
 const adaptive = () => auto && !duo();
-const stage = () => (drill ? DRILLS[drill].level : LEVELS[level]);
+const stage = () => (quiz ? SUBJECTS[quiz].level : drill ? DRILLS[drill].level : LEVELS[level]);
 /** 끝낸 단계의 점수 [왼쪽, 오른쪽]. 혼자 할 때는 오른쪽이 0 */
 let rounds: Round[] = [];
 let primary: (() => void) | null = null, countTimer = 0, turn = 0;
@@ -71,23 +74,23 @@ function layout() {
 function scenery(theme: number) { dist = 0; players.forEach((p) => { p.world.setTheme(theme); p.world.setCourse([]); }); }
 
 function title() {
-  mode = 'title'; drill = null; set = false; seat(1); scenery(0); hudOn(false); audio.stopMusic();
+  mode = 'title'; drill = null; quiz = null; set = false; seat(1); scenery(0); hudOn(false); audio.stopMusic();
   const best = store.get('best', '');
   screen(`<section class="title"><h1>하늘길 달리기</h1>
     <p class="lead">웹캠 앞에서 뛰고, 앉고, 피하세요. 화면 속 캐릭터가 내 동작을 그대로 따라 합니다.</p>
-    <div class="row"><button class="btn main" data-go>혼자 하기</button><button class="btn main" id="duo">둘이 대결하기</button><button class="btn" id="drills">동작 연습하기</button><button class="btn" id="records">기록과 배지</button></div>
+    <div class="row"><button class="btn main" data-go>혼자 하기</button><button class="btn main" id="duo">둘이 대결하기</button><button class="btn main" id="quiz">퀴즈 달리기</button><button class="btn" id="drills">동작 연습하기</button><button class="btn" id="records">기록과 배지</button></div>
     <div class="opts">${seg('from', '시작 단계', LEVELS.map((_, i) => [String(i), `${i + 1}단계${records.stages[i].stars ? `<small>${starLine(records.stages[i].stars)}</small>` : ''}`] as [string, string]), String(from), (v) => { from = Number(v); })}
     ${seg('view', '내 모습을 보여 주는 방식', VIEWS, view, (v) => void setView(v))}
     ${seg<Pace>('pace', '빠르기', [['easy', '천천히'], ['normal', '보통'], ['fast', '빠르게']], pace, (v) => { pace = v; store.set('pace', v); })}
     ${seg('auto', '내 실력에 맞춰 빠르기 조절 (혼자 할 때만)', [['1', '켜기'], ['0', '끄기']], auto ? '1' : '0', (v) => { auto = v === '1'; store.set('auto', v); })}</div>
     ${best ? `<p class="lead" style="margin:20px 0 0">혼자 하기 최고 점수 ${Number(best).toLocaleString()}점</p>` : ''}</section>`, false, () => void setup(1));
-  $('#duo').onclick = () => void setup(2); $('#drills').onclick = pick; $('#records').onclick = showRecords;
+  $('#duo').onclick = () => void setup(2); $('#quiz').onclick = pickQuiz; $('#drills').onclick = pick; $('#records').onclick = showRecords;
 }
 
 // ---------- 기록과 배지 ----------
 const starLine = (n: number) => `<span class="sl" role="img" aria-label="별 ${n}개"><b>${'★'.repeat(n)}</b>${'★'.repeat(3 - n)}</span>`;
 const medal = (b: Badge) => {
-  const art: Record<Badge, string> = { first: icon('run'), star3: '<em>★</em>', clean: '<em>0</em>', combo10: '<em>10</em>', combo20: '<em>20</em>', all: '<em>5</em>', allStars: '<em>15★</em>', jump100: icon('jump'), squat100: icon('duck'), step1000: '<em>1000</em>', drills: icon('pose'), duo: '<em>2인</em>' };
+  const art: Record<Badge, string> = { first: icon('run'), star3: '<em>★</em>', clean: '<em>0</em>', combo10: '<em>10</em>', combo20: '<em>20</em>', all: '<em>5</em>', allStars: '<em>15★</em>', jump100: icon('jump'), squat100: icon('duck'), step1000: '<em>1000</em>', drills: icon('pose'), duo: '<em>2인</em>', quiz10: '<em>만점</em>', quiz100: '<em>?</em>' };
   return `<span class="medal" aria-hidden="true">${art[b]}</span>`;
 };
 /** 결과 화면에 붙이는 새 배지 알림 */
@@ -97,11 +100,43 @@ function showRecords() {
   screen(`<section class="panel records"><h2>기록과 배지</h2>
     <table class="rounds"><tr><th>단계</th><th>별</th><th>최고 점수</th></tr>${LEVELS.map((l, i) => { const s = records.stages[i]; return `<tr><th>${i + 1}단계 ${l.name}</th><td>${starLine(s.stars)}</td><td>${s.score ? s.score.toLocaleString() : '아직 없음'}</td></tr>`; }).join('')}${best ? `<tr><th>한 번에 모은 최고 점수</th><td></td><td>${best.toLocaleString()}</td></tr>` : ''}</table>
     <h3>지금까지 움직인 횟수</h3><div class="stats">${MOVES.map(([k, label, unit]) => `<div>${label}<strong>${records.moves[k].toLocaleString()}${unit}</strong></div>`).join('')}</div>
+    <h3>퀴즈 달리기</h3><div class="stats">${SUBJECT_IDS.map((s) => `<div>${SUBJECTS[s].label}<strong>${records.quiz.best[s]}/${QUIZ_COUNT}</strong></div>`).join('')}<div>모두 맞힌 문제<strong>${records.quiz.right.toLocaleString()}개</strong></div></div>
     <h3>배지 ${BADGE_IDS.length}개 중 ${n}개</h3><div class="badges">${BADGE_IDS.map((b) => `<div class="${records.badges[b] ? 'got' : ''}">${medal(b)}<strong>${BADGES[b].label}</strong><small>${BADGES[b].how}</small><small>${records.badges[b] ? `${records.badges[b]!.replaceAll('-', '. ')}. 받음` : '아직 못 받음'}</small></div>`).join('')}</div>
     <div class="row"><button class="btn main" id="home">처음으로</button><button class="btn" id="wipe">기록 지우기</button></div>
-    <p class="hint">기록은 이 브라우저에만 저장됩니다. 별과 점수는 혼자 할 때, 움직인 횟수는 혼자 할 때와 연습할 때 쌓입니다.</p></section>`);
+    <p class="hint">기록은 이 브라우저에만 저장됩니다. 별과 점수는 혼자 할 때, 움직인 횟수와 퀴즈는 둘이 대결할 때를 빼고 쌓입니다.</p></section>`);
   $('#home').onclick = title;
   $('#wipe').onclick = (e) => { const b = e.currentTarget as HTMLButtonElement; if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = '정말 지울까요? 되돌릴 수 없어요'; return; } records = emptyRecords(); saveRecords(); localStorage.removeItem('best'); showRecords(); };
+}
+
+// ---------- 퀴즈 달리기 ----------
+function pickQuiz() {
+  mode = 'pick'; quiz = null; hudOn(false); audio.stopMusic(); scenery(0);
+  screen(`<section class="panel"><h2>어떤 퀴즈를 풀까요?</h2><p>문제가 나오면 정답이 적힌 문 쪽으로 한 걸음 옮기세요. 모두 ${QUIZ_COUNT}문제입니다.</p>
+    ${seg('seats', '몇 명이 하나요?', [['1', '혼자'], ['2', '둘이 대결']], String(quizSeats), (v) => { quizSeats = v === '2' ? 2 : 1; })}
+    <div class="moves picks">${SUBJECT_IDS.map((s) => `<button class="move" data-quiz="${s}"><em>${SUBJECTS[s].art}</em>${SUBJECTS[s].label}</button>`).join('')}</div>
+    <div class="row"><button class="btn" id="home">처음으로</button></div></section>`);
+  document.querySelectorAll<HTMLButtonElement>('[data-quiz]').forEach((b) => (b.onclick = () => { quiz = b.dataset.quiz as Subject; if (set && players.length === quizSeats) quizIntro(); else void setup(quizSeats); }));
+  $('#home').onclick = () => { cam.stop(); title(); };
+}
+function quizIntro() {
+  mode = 'intro'; hudOn(false); scenery(stage().theme); tempo = new Tempo();
+  screen(`<section class="panel"><h2>${SUBJECTS[quiz!].label} 퀴즈</h2><p>정답이 왼쪽에 있으면 왼쪽으로, 오른쪽에 있으면 오른쪽으로 크게 한 걸음 옮기세요. 문을 지나면 가운데로 돌아와요. 제자리에서 뛰면 점수를 더 받아요.</p>
+    <div class="row" style="margin-top:22px"><button class="btn main" data-go>출발</button><button class="btn" id="other">다른 퀴즈</button></div><p class="hint">${UP()} 잠깐 기다려도 출발합니다.</p></section>`, true, () => play(0));
+  $('#other').onclick = pickQuiz;
+}
+function quizResult() {
+  const right = (p: Player) => p.tally.perfect + p.tally.good, p = players[0]; let got: Badge[] = [];
+  const buttons = `<div class="row"><button class="btn main" ${duo() ? 'id="more"' : 'data-go'}>새 문제로 한 번 더</button><button class="btn" id="other">다른 퀴즈</button><button class="btn" id="home">처음으로</button></div>`;
+  const review = (list: typeof p.obstacles) => (list.length ? `<h3>다시 볼 문제</h3><ul class="review">${list.map((o) => `<li>${o.quiz!.q} = <b>${solution(o.quiz!)}</b></li>`).join('')}</ul>` : '');
+  if (duo()) {
+    const r: Round = [players[0].tally.score, players[1].tally.score], w = winner(r); cheer(w);
+    screen(`<section class="panel"><h2>${w === null ? '무승부!' : `${NAMES[w]} 승리!`}</h2>${versus(r, (i) => `${QUIZ_COUNT}문제 중 ${right(players[i])}문제 정답`)}${review(p.obstacles.filter((o, i) => players.some((q) => q.obstacles[i].verdict === 'miss')))}${buttons}</section>`); // 기뻐서 만세를 불러도 넘어가지 않게 단추로만
+    $('#more').onclick = () => play(0);
+  } else {
+    const n = right(p); addMoves(records, p.moved); addQuiz(records, quiz!, p.tally); got = award(records, today()); saveRecords(); if (n === QUIZ_COUNT) for (let k = 0; k < 3; k++) p.celebrate();
+    screen(`<section class="panel"><h2>${QUIZ_COUNT}문제 중 ${n}문제 정답${n ? '!' : ''}</h2><div class="stats"><div>점수<strong>${p.tally.score.toLocaleString()}</strong></div><div>최고 콤보<strong>${p.tally.best}</strong></div><div>가장 많이 맞힌 수<strong>${records.quiz.best[quiz!]}</strong></div></div>${freshBadges(got)}${review(p.obstacles.filter((o) => o.verdict === 'miss'))}${buttons}<p class="hint">양손을 번쩍 들면 새 문제로 한 번 더 합니다.</p></section>`, true, () => play(0));
+  }
+  $('#other').onclick = pickQuiz; $('#home').onclick = () => { cam.stop(); title(); };
 }
 
 /** 연습할 동작 고르기 */
@@ -180,7 +215,7 @@ function intro(i: number) {
   mode = 'intro'; level = i; const lv = LEVELS[i]; hudOn(false); scenery(LEVELS[i].theme);
   const acts: Action[] = ['run', ...new Set(lv.kinds.map((k) => ACTION[k]))], fresh = new Set(i ? lv.fresh.map((k) => ACTION[k]) : []);
   const before = new Set<Action>(LEVELS.slice(0, i).flatMap((l) => l.kinds.map((k) => ACTION[k])));
-  const name: Record<Action, string> = { run: '제자리 뛰기', jump: '점프', duck: '앉기', left: '왼쪽으로', right: '오른쪽으로', pose: '모양 따라 하기', punch: '펀치', duckL: '앉아서 옆으로', duckR: '앉아서 옆으로' };
+  const name: Record<Action, string> = { run: '제자리 뛰기', jump: '점프', duck: '앉기', left: '왼쪽으로', right: '오른쪽으로', pose: '모양 따라 하기', punch: '펀치', duckL: '앉아서 옆으로', duckR: '앉아서 옆으로', quiz: '정답 쪽으로' };
   const had = LEVELS.slice(0, i), tile = (svg: string, label: string, isNew: boolean) => `<div class="move ${isNew ? 'new' : ''}">${svg}${label}</div>`;
   const extra = (lv.chains ? tile(`<div class="two">${icon('jump')}${icon('duck')}</div>`, '두 개 연속', !had.some((l) => l.chains)) : '') + (lv.moving ? tile(icon('look'), '움직이는 벽', !had.some((l) => l.moving)) : '');
   screen(`<section class="panel"><h2>${i + 1}단계 ${lv.name}</h2><p>${lv.sub}. 화살표 길에서는 제자리에서 힘껏 뛰어요.</p>
@@ -191,12 +226,12 @@ function intro(i: number) {
 }
 
 function play(i: number) {
-  level = i; const lv = stage(); course = buildCourse(lv, pace, (Math.random() * 1e9) | 0, nextPose); scenery(lv.theme);
+  level = i; const lv = stage(); const seed = (Math.random() * 1e9) | 0; course = quiz ? buildQuiz(quiz, pace, seed) : buildCourse(lv, pace, seed, nextPose); scenery(lv.theme);
   players.forEach((p) => { p.begin(course.obstacles, course.speed); p.onVerdict = (v) => { if (adaptive()) { tempo.note(v); drawStage(); } }; });
   tempo.next(); speed = course.speed * (adaptive() ? tempo.at(players[0].upcoming) : 1);
   screen(''); hudOn(true); drawStage(); countdown(() => audio.startMusic(lv.theme));
 }
-function drawStage() { $('#stage').innerHTML = `${drill ? `${DRILLS[drill].label} 연습` : `${level + 1}단계`}${adaptive() ? `<small>빠르기 ${Math.round(tempo.rate * 100)}%</small>` : ''}`; }
+function drawStage() { $('#stage').innerHTML = quiz ? `${SUBJECTS[quiz].label} 퀴즈` : `${drill ? `${DRILLS[drill].label} 연습` : `${level + 1}단계`}${adaptive() ? `<small>빠르기 ${Math.round(tempo.rate * 100)}%</small>` : ''}`; }
 function countdown(then?: () => void) {
   mode = 'count'; let n = 3; clearInterval(countTimer);
   const tick = () => { if (n > 0) { $('#count').textContent = String(n--); audio.sfx.count(false); } else { clearInterval(countTimer); $('#count').textContent = ''; audio.sfx.count(true); mode = 'play'; players.forEach((p) => (p.lostSince = 0)); then?.(); } };
@@ -212,6 +247,7 @@ function pause(msg = '잠깐 쉬는 중') {
 
 function finishLevel() {
   mode = 'result'; audio.stopMusic(); audio.sfx.clear(); hudOn(false);
+  if (quiz) return quizResult();
   if (drill) return drillResult();
   rounds.push([players[0].tally.score, players[1]?.tally.score ?? 0]);
   const last = level === LEVELS.length - 1, go = () => (last ? finale() : intro(level + 1));
@@ -252,7 +288,7 @@ function duoFinale() {
   $('#home').onclick = () => { cam.stop(); title(); };
 }
 
-function hudOn(on: boolean) { $('#hud').hidden = !on; players.forEach((p) => p.hud(on)); tools(); }
+function hudOn(on: boolean) { $('#hud').hidden = !on; document.body.classList.toggle('quizzing', on && !!quiz); players.forEach((p) => p.hud(on)); tools(); }
 function tools() {
   const t = $('#tools'), on = !$('#hud').hidden; t.innerHTML = '';
   if (!on) return;
@@ -281,8 +317,9 @@ function look(now: number) {
     break;
   }
   if (mode === 'setup' && cam.video.readyState >= 2) { drawSetup(); if (players.every((p) => p.eye.ready && p.tracker.base)) { // 모두 선 자세를 마친 때부터 앉아 보기를 기다립니다.
-    if (!fitFrom) { fitFrom = now; $('#skip').hidden = false; $('#far').hidden = true; $('#step').textContent = '한 번 앉아 보세요'; $('#msg').textContent = '끝까지 앉았다가 일어나면 시작해요.'; }
-    if (players.every((p) => p.tracker.squat.done)) { set = true; if (drill) drillIntro(); else intro(from); }
+    if (quiz) players.forEach((p) => p.tracker.fitSquat(true)); // 퀴즈에는 앉는 동작이 없어 앉아 보기를 하지 않습니다.
+    else if (!fitFrom) { fitFrom = now; $('#skip').hidden = false; $('#far').hidden = true; $('#step').textContent = '한 번 앉아 보세요'; $('#msg').textContent = '끝까지 앉았다가 일어나면 시작해요.'; }
+    if (players.every((p) => p.tracker.squat.done)) { set = true; if (quiz) quizIntro(); else if (drill) drillIntro(); else intro(from); }
   } }
 }
 /** 양손 번쩍: 멀리 서서도 다음으로 넘어가기. 대결에서는 두 사람이 함께 들어야 합니다. */

@@ -48,6 +48,15 @@ function poseWallTexture(pose: PoseName, flip: boolean) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
 }
 
+/** 정답 문의 간판 */
+function signTexture(text: string, color: string) {
+  const c = document.createElement('canvas'); c.width = 768; c.height = 320; const g = c.getContext('2d')!;
+  g.fillStyle = color; g.fillRect(0, 0, 768, 320); g.strokeStyle = '#1c2250'; g.lineWidth = 24; g.strokeRect(12, 12, 744, 296);
+  let s = 220; const font = () => { g.font = `${s}px Jua, sans-serif`; }; font(); while (s > 60 && g.measureText(text).width > 660) { s -= 8; font(); }
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; g.lineWidth = 26; g.strokeText(text, 384, 168); g.fillStyle = '#fff'; g.fillText(text, 384, 168);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+}
+
 interface Placed { ob: Obstacle; node: THREE.Object3D; vel: THREE.Vector3 | null; spin: THREE.Vector3 }
 
 export class World {
@@ -132,14 +141,26 @@ export class World {
   }
   setCourse(obs: Obstacle[], speed = 8) {
     this.pace = speed;
-    this.items.forEach((i) => this.scene.remove(i.node)); this.items = []; this.gaps.clear();
+    this.items.forEach((i) => this.scene.remove(i.node)); this.items = []; this.signs.forEach((t) => t.dispose()); this.signs = []; this.gaps.clear();
     for (const ob of obs) {
       if (ob.kind === 'gap') { this.gaps.add(Math.round((ob.d - TILE / 2) / TILE)); continue; }
       const node = this.build(ob); this.scene.add(node);
       this.items.push({ ob, node, vel: null, spin: new THREE.Vector3() });
     }
   }
+  private signs: THREE.Texture[] = [];
   private build(ob: Obstacle): THREE.Object3D {
+    if (ob.quiz) { // 정답 문: 좌우 두 개의 문 위에 답이 적힌 간판
+      const g = new THREE.Group(), box = (w: number, h: number, x: number, y: number, m: THREE.Material, d = 0.3) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.set(x, y, 0); g.add(b); };
+      const post = new THREE.MeshStandardMaterial({ color: 0xfffaf0, roughness: 0.5 }); for (const x of [-3.1, 0, 3.1]) box(0.24, 2.3, x, 1.15, post);
+      for (const [x, text, css, hex] of [[-1.55, ob.quiz.left, '#2f6bff', 0x2f6bff], [1.55, ob.quiz.right, '#e8590c', 0xe8590c]] as const) {
+        const map = signTexture(text, css); this.signs.push(map);
+        const sign = new THREE.Mesh(new THREE.PlaneGeometry(3, 1.25), new THREE.MeshBasicMaterial({ map, toneMapped: false, fog: false })); sign.position.set(x, 2.9, 0.17); g.add(sign);
+        box(3.08, 1.33, x, 2.9, new THREE.MeshStandardMaterial({ color: 0x1c2250 })); this.cast(g);
+        const veil = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 2.25), new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false })); veil.position.set(x, 1.15, 0); g.add(veil);
+      }
+      return g;
+    }
     if (ob.kind === 'pose') {
       const p = `${ob.pose}${ob.flip ? '-' : ''}`; if (!this.poseTex.has(p)) this.poseTex.set(p, poseWallTexture(ob.pose!, !!ob.flip));
       const g = new THREE.Group(), geo = new THREE.PlaneGeometry(6, 3);
@@ -182,7 +203,7 @@ export class World {
     if (v === 'miss') this.shake = 0.45;
     const it = this.items.find((i) => i.ob === ob); if (!it) return;
     if (ob.kind === 'bot' && v !== 'miss') { it.vel = new THREE.Vector3((Math.random() - 0.5) * 8, 9, -26); it.spin.set(-9, 3, 5); this.burst(new THREE.Vector3(0, 1.4, it.node.position.z), 40); }
-    else if (v === 'miss' && ob.kind !== 'face' && ob.kind !== 'laser' && ob.kind !== 'sprint') { it.vel = new THREE.Vector3((Math.random() - 0.5) * 6, 9, -14); it.spin.set(-6, 2, 4); }
+    else if (v === 'miss' && ob.kind !== 'face' && ob.kind !== 'laser' && ob.kind !== 'sprint' && ob.kind !== 'quiz') { it.vel = new THREE.Vector3((Math.random() - 0.5) * 6, 9, -14); it.spin.set(-6, 2, 4); }
   }
   burst(at: THREE.Vector3, n: number) {
     for (let i = 0; i < n; i++) { const b = this.bitData[this.bitNext = (this.bitNext + 1) % 160]; b.p.copy(at); b.v.set((Math.random() - 0.5) * 9, 3 + Math.random() * 6, (Math.random() - 0.5) * 6 - 4); b.life = 1; }

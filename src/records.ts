@@ -1,9 +1,10 @@
 /** 기록과 배지. 이 브라우저(localStorage)에만 저장하고 밖으로 보내지 않습니다. 화면과 무관한 순수 로직입니다. */
+import { QUIZ_COUNT, SUBJECT_IDS, type Subject } from './quiz';
 import { DRILLS, LEVELS, stars, type Drill, type Tally } from './course';
 
 export interface Moves { jumps: number; squats: number; steps: number; punches: number }
-export type Badge = 'first' | 'star3' | 'clean' | 'combo10' | 'combo20' | 'all' | 'allStars' | 'jump100' | 'squat100' | 'step1000' | 'drills' | 'duo';
-export interface Records { stages: { stars: number; score: number }[]; moves: Moves; drills: Drill[]; /** 받은 배지와 받은 날 */ badges: Partial<Record<Badge, string>> }
+export type Badge = 'first' | 'star3' | 'clean' | 'combo10' | 'combo20' | 'all' | 'allStars' | 'jump100' | 'squat100' | 'step1000' | 'drills' | 'duo' | 'quiz10' | 'quiz100';
+export interface Records { stages: { stars: number; score: number }[]; moves: Moves; drills: Drill[]; /** 맞힌 문제를 모두 더한 수와, 과목마다 한 번에 가장 많이 맞힌 수 */ quiz: { right: number; best: Record<Subject, number> }; /** 받은 배지와 받은 날 */ badges: Partial<Record<Badge, string>> }
 export const MOVES: [keyof Moves, string, string][] = [['jumps', '점프', '번'], ['squats', '앉기', '번'], ['steps', '발걸음', '보'], ['punches', '펀치', '번']];
 export const BADGES: Record<Badge, { label: string; how: string }> = {
   first: { label: '첫 완주', how: '별을 받으며 한 단계 끝내기' },
@@ -18,11 +19,13 @@ export const BADGES: Record<Badge, { label: string; how: string }> = {
   step1000: { label: '천 걸음', how: '제자리에서 모두 1,000보 뛰기' },
   drills: { label: '연습 벌레', how: '아홉 가지 동작 모두 연습하기' },
   duo: { label: '멋진 승부', how: '둘이 대결을 끝까지 하기' },
+  quiz10: { label: '만점 박사', how: '퀴즈 열 문제를 모두 맞히기' },
+  quiz100: { label: '퀴즈왕', how: '퀴즈를 모두 100문제 맞히기' },
 };
 export const BADGE_IDS = Object.keys(BADGES) as Badge[];
 const DRILL_IDS = Object.keys(DRILLS) as Drill[];
 
-export const emptyRecords = (): Records => ({ stages: LEVELS.map(() => ({ stars: 0, score: 0 })), moves: { jumps: 0, squats: 0, steps: 0, punches: 0 }, drills: [], badges: {} });
+export const emptyRecords = (): Records => ({ stages: LEVELS.map(() => ({ stars: 0, score: 0 })), moves: { jumps: 0, squats: 0, steps: 0, punches: 0 }, drills: [], quiz: { right: 0, best: { easy: 0, hard: 0, word: 0, mix: 0 } }, badges: {} });
 /** 저장된 글을 읽습니다. 깨졌거나 모르는 값은 버리고 읽을 수 있는 것만 살립니다. */
 export function parseRecords(text: string | null): Records {
   const r = emptyRecords(); let v: Partial<Records> | null = null;
@@ -32,6 +35,7 @@ export function parseRecords(text: string | null): Records {
   r.stages = r.stages.map((_, i) => ({ stars: num(v.stages?.[i]?.stars, 3), score: num(v.stages?.[i]?.score) }));
   for (const [k] of MOVES) r.moves[k] = num(v.moves?.[k]);
   r.drills = DRILL_IDS.filter((d) => Array.isArray(v.drills) && v.drills.includes(d));
+  r.quiz.right = num(v.quiz?.right); for (const s of SUBJECT_IDS) r.quiz.best[s] = num(v.quiz?.best?.[s], QUIZ_COUNT);
   for (const b of BADGE_IDS) { const d = v.badges?.[b]; if (typeof d === 'string' && /^\d{4}-\d\d-\d\d$/.test(d)) r.badges[b] = d; }
   return r;
 }
@@ -45,6 +49,8 @@ export function addStage(r: Records, level: number, t: Tally): boolean {
 }
 export function addDrill(r: Records, d: Drill, t: Tally) { if (t.perfect + t.good > 0 && !r.drills.includes(d)) r.drills.push(d); }
 
+export function addQuiz(r: Records, s: Subject, t: Tally) { const n = t.perfect + t.good; r.quiz.right += n; r.quiz.best[s] = Math.max(r.quiz.best[s], n); }
+
 /** 새로 받게 된 배지를 기록하고 돌려줍니다. now 는 방금 끝낸 것 */
 export function award(r: Records, day: string, now: { stage?: Tally; duo?: boolean } = {}): Badge[] {
   const t = now.stage, got: Record<Badge, boolean> = {
@@ -53,6 +59,7 @@ export function award(r: Records, day: string, now: { stage?: Tally; duo?: boole
     all: r.stages.every((s) => s.stars > 0), allStars: r.stages.every((s) => s.stars === 3),
     jump100: r.moves.jumps >= 100, squat100: r.moves.squats >= 100, step1000: r.moves.steps >= 1000,
     drills: r.drills.length === DRILL_IDS.length, duo: !!now.duo,
+    quiz10: SUBJECT_IDS.some((s) => r.quiz.best[s] === QUIZ_COUNT), quiz100: r.quiz.right >= 100,
   };
   const fresh = BADGE_IDS.filter((b) => got[b] && !r.badges[b]);
   for (const b of fresh) r.badges[b] = day;
