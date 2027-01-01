@@ -135,6 +135,37 @@ export function judge(o: Obstacle, tc: number, now: number, hist: Sample[], punc
   }
 }
 
+/** 놓친 까닭. 알 수 없으면 none */
+export type Why = 'early' | 'late' | 'weak' | 'side' | 'wrong' | 'rose' | 'back' | 'hidden' | 'none';
+/** 놓친 직후에 부르고, none 이면 잠깐 더 지켜보다가 다시 불러 늦은 동작인지 봅니다. */
+export function why(o: Obstacle, tc: number, hist: Sample[], punchAt: number): Why {
+  const a = ACTION[o.kind], within = (x: number, y: number) => hist.filter((s) => s.t >= tc + x && s.t <= tc + y), near = within(-330, LATE), later = (f: (s: Sample) => boolean) => within(LATE, LATE + WATCH).some(f);
+  if (a === 'run') return 'weak';
+  if (a === 'boss') return 'none';
+  if (!near.length) return 'hidden';
+  const need = a === 'left' || a === 'duckL' ? -1 : a === 'right' || a === 'duckR' ? 1 : 0, sided = (s: Sample) => s.lane === need, at = within(-220, LATE);
+  switch (a) {
+    case 'jump': return within(-1300, -420).some((s) => s.airborne) ? 'early' : within(-420, LATE).some((s) => s.hop) ? 'weak' : later((s) => s.airborne) ? 'late' : 'none';
+    case 'punch': { const dt = punchAt - tc; return dt > -1400 && dt < -750 ? 'early' : dt > LATE && dt <= LATE + WATCH ? 'late' : 'none'; }
+    case 'pose': { const p = (s: Sample) => s.poses[o.pose!]; return within(-1400, -650).some((s) => p(s) >= 0.42) ? 'early' : Math.max(0, ...within(-650, LATE).map(p)) >= 0.25 ? 'weak' : later((s) => p(s) >= 0.42) ? 'late' : 'none'; }
+    case 'duck': case 'duckL': case 'duckR': {
+      if (need && at.some((s) => s.lane === -need)) return 'wrong';
+      if (need && at.some((s) => s.low) && !at.some(sided)) return 'side';
+      if (within(-1400, -220).some((s) => s.low)) return 'rose';
+      if (at.some((s) => s.duck) && !later((s) => s.low)) return 'weak';
+      return later((s) => s.low) ? 'late' : need && at.some(sided) ? 'weak' : 'none';
+    }
+    case 'left': case 'right': {
+      if (near.some((s) => s.lane === -need)) return 'wrong';
+      if (within(-1400, -160).some(sided)) return 'back';
+      return later(sided) ? 'late' : near.some((s) => s.offset * need > 0.22) ? 'side' : 'none';
+    }
+    default: return 'none';
+  }
+}
+/** 놓친 뒤에 늦은 동작인지 지켜보는 시간(ms) */
+export const WATCH = 450;
+
 export interface Tally { score: number; combo: number; best: number; perfect: number; good: number; miss: number }
 export const newTally = (): Tally => ({ score: 0, combo: 0, best: 0, perfect: 0, good: 0, miss: 0 });
 export function applyVerdict(t: Tally, v: Verdict, run: number, weight = 1): number {

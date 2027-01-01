@@ -11,6 +11,7 @@ import { Camera } from './pose';
 import { addDrill, addMoves, addQuiz, addStage, award, BADGE_IDS, BADGES, emptyRecords, MOVES, parseRecords, type Badge } from './records';
 import { checkPack, decodePack, encodePack, esc, LIMIT, parseLines, parsePacks, type Item, type Pack } from './pack';
 import { buildQuiz, layQuiz, level as quizLevel, PACK_THEME, packQuestions, QUIZ_COUNT, solution, SUBJECT_IDS, SUBJECTS, type Subject } from './quiz';
+import * as voice from './say';
 import { createRenderer, Kit, type ViewMode } from './world';
 
 const $ = <E extends HTMLElement = HTMLElement>(s: string) => document.querySelector<E>(s)!;
@@ -56,6 +57,7 @@ function screen(html: string, center = true, onPrimary: (() => void) | null = nu
   const s = $('#screen'); s.className = center ? 'center' : ''; s.innerHTML = html; s.scrollTop = 0;
   primary = onPrimary; players.forEach((p) => { p.gestureHold = 0; p.gestureArmed = false; });
   s.querySelector('[data-go]')?.addEventListener('click', () => onPrimary?.());
+  s.querySelectorAll<HTMLElement>('[data-say]').forEach((b) => (b.onclick = () => { voice.hush(); voice.say(b.dataset.say!); }));
 }
 function seg<Tv extends string>(name: string, label: string, options: [Tv, string][], value: Tv, set: (v: Tv) => void) {
   setTimeout(() => document.querySelectorAll<HTMLButtonElement>(`[data-seg=${name}] button`).forEach((b) => (b.onclick = () => {
@@ -150,7 +152,7 @@ function classResult() {
   const k = klass!, t = who!, p = players[0], y = p.tally, all = p.obstacles.length, n = y.perfect + y.good, s = p.moved; finish(k, t, y.score, s); const saved = saveClass(), next = nextTurn(k);
   for (let i = 0; i < 3; i++) p.celebrate();
   screen(`<section class="panel klass"><h2>${esc(member(t).name)}, 잘 달렸어요!</h2>
-    <div class="stats"><div>점수<strong>${y.score.toLocaleString()}</strong></div><div>${quiz ? '맞힌 문제' : '성공'}<strong>${n}/${all}</strong></div><div>최고 콤보<strong>${y.best}</strong></div>${quiz ? '' : `<div>점프<strong>${s.jumps}회</strong></div>`}<div>발걸음<strong>${s.steps}보</strong></div></div>
+    <div class="stats"><div>점수<strong>${y.score.toLocaleString()}</strong></div><div>${quiz ? '맞힌 문제' : '성공'}<strong>${n}/${all}</strong></div><div>최고 콤보<strong>${y.best}</strong></div>${quiz ? '' : `<div>점프<strong>${s.jumps}회</strong></div>`}<div>발걸음<strong>${s.steps}보</strong></div></div>${advice(p)}
     ${quiz ? review(p.obstacles.filter((o) => o.verdict === 'miss')) : ''}${board(standings(k))}${saved ? '' : '<p class="err">점수를 이 브라우저에 저장하지 못했어요. 창을 닫으면 점수가 사라져요.</p>'}
     <div class="row"><button class="btn main" data-go>${next ? `다음 차례: ${esc(whoName(next))}` : '모둠 순위 보기'}</button><button class="btn" id="again">다시 뛰기</button><button class="btn" id="home">순위판</button></div><p class="hint">양손을 번쩍 들어도 넘어갑니다.</p></section>`, true, () => (next ? startTurn(next) : classFinal()));
   $('#again').onclick = () => { member(t).score = null; saveClass(); startTurn(t); }; $('#home').onclick = classHome;
@@ -225,6 +227,7 @@ function pickQuiz() {
   mode = 'pick'; quiz = null; hudOn(false); audio.stopMusic(); scenery(0);
   screen(`<section class="panel"><h2>어떤 퀴즈를 풀까요?</h2><p>문제가 나오면 정답이 적힌 문 쪽으로 한 걸음 옮기세요.</p>
     ${seg('seats', '몇 명이 하나요?', [['1', '혼자'], ['2', '둘이 대결']], String(quizSeats), (v) => { quizSeats = v === '2' ? 2 : 1; })}
+    ${voice.ready() ? seg('say', '영어 낱말 읽어 주기', [['1', '켜기'], ['0', '끄기']], voice.enabled() ? '1' : '0', (v) => voice.setEnabled(v === '1')) : '<p class="hint">이 컴퓨터에는 영어 음성이 없어서 낱말을 읽어 드리지 못해요.</p>'}
     <div class="moves picks">${SUBJECT_IDS.map((s) => `<button class="move" data-quiz="${s}"><em>${SUBJECTS[s].art}</em>${SUBJECTS[s].label}</button>`).join('')}</div>
     <h3>내가 만든 문제</h3>${packs.length ? `<ul class="packs">${packs.map((p, i) => `<li data-pack="${i}"><strong>${esc(p.title)}</strong><span>${p.items.length}문제</span><button class="btn main" data-do="play">하기</button><button class="btn" data-do="link">링크 나누기</button><button class="btn" data-do="edit">고치기</button><button class="btn" data-do="del">지우기</button></li>`).join('')}</ul>` : '<p>어떤 과목이든 문제와 답을 직접 넣어 퀴즈로 만들 수 있어요.</p>'}
     <div class="row" style="margin-top:18px"><button class="btn" id="make">문제 만들기</button><button class="btn" id="home">처음으로</button></div></section>`);
@@ -299,7 +302,11 @@ function quizIntro() {
     <div class="row" style="margin-top:22px"><button class="btn main" data-go>출발</button><button class="btn" id="other">다른 퀴즈</button></div><p class="hint">${UP()} 잠깐 기다려도 출발합니다.</p></section>`, true, () => play(0));
   $('#other').onclick = pickQuiz;
 }
-const review = (list: Obstacle[]) => (list.length ? `<h3>다시 볼 문제</h3><ul class="review">${list.map((o) => `<li>${esc(o.quiz!.q)} = <b>${esc(solution(o.quiz!))}</b></li>`).join('')}</ul>` : '');
+/** 이번 단계에서 가장 많이 나온 놓친 까닭 */
+const advice = (p: Player) => { const n = new Map<string, number>(); p.hints.forEach((h) => n.set(h, (n.get(h) ?? 0) + 1)); const top = [...n].sort((a, b) => b[1] - a[1])[0]; return top ? `<p>놓쳤을 때 가장 많이 나온 안내: “${top[0]}” (${top[1]}번)</p>` : ''; };
+/** 영어 낱말 옆의 듣기 단추 */
+const hear = (q: Obstacle['quiz']) => { const w = voice.before(q!) ?? voice.after(q!); return w && voice.ready() ? `<button data-say="${esc(w)}" aria-label="${esc(w)} 발음 듣기">듣기</button>` : ''; };
+const review = (list: Obstacle[]) => (list.length ? `<h3>다시 볼 문제</h3><ul class="review">${list.map((o) => `<li>${esc(o.quiz!.q)} = <b>${esc(solution(o.quiz!))}</b>${hear(o.quiz)}</li>`).join('')}</ul>` : '');
 function quizResult() {
   const right = (p: Player) => p.tally.perfect + p.tally.good, p = players[0], all = p.obstacles.length, mine = quiz === 'mine'; let got: Badge[] = [];
   const buttons = `<div class="row"><button class="btn main" ${duo() ? 'id="more"' : 'data-go'}>${mine ? '' : '새 문제로 '}한 번 더</button><button class="btn" id="other">다른 퀴즈</button><button class="btn" id="home">처음으로</button></div>`;
@@ -332,7 +339,7 @@ function drillIntro() {
 function drillResult() {
   const p = players[0]; addMoves(records, p.moved); addDrill(records, drill!, p.tally); const got = award(records, today()); saveRecords();
   const t = p.tally, n = t.perfect + t.good, all = n + t.miss, d = DRILLS[drill!]; if (n === all) for (let k = 0; k < 3; k++) p.celebrate();
-  screen(`<section class="panel"><h2>${all}번 중 ${n}번 성공${n ? '!' : ''}</h2><div class="stats"><div>완벽<strong>${t.perfect}</strong></div><div>좋아요<strong>${t.good}</strong></div><div>아쉬움<strong>${t.miss}</strong></div></div>${freshBadges(got)}
+  screen(`<section class="panel"><h2>${all}번 중 ${n}번 성공${n ? '!' : ''}</h2><div class="stats"><div>완벽<strong>${t.perfect}</strong></div><div>좋아요<strong>${t.good}</strong></div><div>아쉬움<strong>${t.miss}</strong></div></div>${advice(p)}${freshBadges(got)}
     <p>${n === all ? '아주 잘했어요. 이제 다른 동작도 해 보세요.' : `${d.tip}.`}</p>
     <div class="row" style="margin-top:22px"><button class="btn main" data-go>한 번 더</button><button class="btn" id="other">다른 동작</button><button class="btn" id="home">처음으로</button></div><p class="hint">양손을 번쩍 들면 한 번 더 합니다.</p></section>`, true, () => play(0));
   $('#other').onclick = pick; $('#home').onclick = () => { cam.stop(); title(); };
@@ -418,7 +425,7 @@ function countdown(then?: () => void) {
 }
 function pause(msg = '잠깐 쉬는 중') {
   if (mode !== 'play' && mode !== 'count') return;
-  clearInterval(countTimer); $('#count').textContent = ''; mode = 'paused'; audio.stopMusic();
+  clearInterval(countTimer); $('#count').textContent = ''; mode = 'paused'; audio.stopMusic(); voice.hush();
   const go = () => { screen(''); countdown(() => audio.startMusic(stage().theme)); };
   screen(`<section class="panel" style="max-width:560px"><h2>${msg}</h2><p>준비되면 ${duo() ? '두 사람 모두 ' : ''}양손을 번쩍 들거나 단추를 눌러 주세요.</p><div class="row" style="margin-top:22px"><button class="btn main" data-go>이어서 하기</button><button class="btn" id="home">그만하기</button></div></section>`, true, go);
   $('#home').onclick = () => { if (!duo() && !klass) { addMoves(records, players[0].moved); saveRecords(); } leave(); }; // 중간에 그만두어도 움직인 횟수는 남깁니다.
@@ -441,7 +448,7 @@ function soloResult(last: boolean, go: () => void) {
   for (let k = 0; k < 3; k++) p.celebrate();
   screen(`<section class="panel"><h2>${level + 1}단계 완주!</h2><div class="stars" aria-label="별 ${n}개">${'<b>★</b>'.repeat(n)}${'★'.repeat(3 - n)}</div>
     <div class="stats"><div>${best ? '최고 점수!' : '점수'}<strong>${t.score.toLocaleString()}</strong></div><div>완벽<strong>${t.perfect}</strong></div><div>좋아요<strong>${t.good}</strong></div><div>아쉬움<strong>${t.miss}</strong></div><div>최고 콤보<strong>${t.best}</strong></div>
-    <div>점프<strong>${s.jumps}회</strong></div><div>앉기<strong>${s.squats}회</strong></div><div>발걸음<strong>${s.steps}보</strong></div></div>${freshBadges(got)}
+    <div>점프<strong>${s.jumps}회</strong></div><div>앉기<strong>${s.squats}회</strong></div><div>발걸음<strong>${s.steps}보</strong></div></div>${advice(p)}${freshBadges(got)}
     <div class="row"><button class="btn main" data-go>${last ? '최종 결과 보기' : '다음 단계'}</button><button class="btn" id="again">다시 하기</button></div><p class="hint">양손을 번쩍 들어도 넘어갑니다. 숨을 고르고 천천히 하세요.</p></section>`, true, go);
 }
 const cheer = (w: Winner) => { for (let k = 0; k < 3; k++) players.forEach((p) => { if (w === null || w === p.id) p.celebrate(); }); };
@@ -477,7 +484,8 @@ function tools() {
   add('잠깐 멈춤', () => pause());
   add(`시점: ${VIEWS.find(([v]) => v === view)![1]}`, () => void setView(VIEWS[(VIEWS.findIndex(([v]) => v === view) + 1) % VIEWS.length][0]));
   add(hideRoom ? '방 배경: 숨김' : '방 배경: 보임', () => { hideRoom = !hideRoom; store.set('hideRoom', hideRoom ? '1' : '0'); void syncMasks(); tools(); });
-  add(audio.muted ? '소리: 꺼짐' : '소리: 켜짐', () => { audio.setMuted(!audio.muted); tools(); });
+  add(audio.muted ? '소리: 꺼짐' : '소리: 켜짐', () => { audio.setMuted(!audio.muted); if (audio.muted) voice.hush(); tools(); });
+  if (quiz && voice.ready()) add(voice.enabled() ? '영어 읽기: 켜짐' : '영어 읽기: 꺼짐', () => { voice.setEnabled(!voice.enabled()); tools(); });
 }
 
 // ---------- 단축키 (멈춤, 시점) ----------

@@ -30,7 +30,7 @@ export const POSE_NAMES = Object.keys(POSES) as PoseName[];
 export const zeroPoses = (v = 0) => Object.fromEntries(POSE_NAMES.map((n) => [n, v])) as Record<PoseName, number>;
 export const flipArms = (a: Arms): Arms => [a[2], a[3], a[0], a[1]];
 export interface Sample {
-  t: number; airborne: boolean; duck: boolean; /** 무릎만 굽힌 것이 아니라 제대로 앉음 */ low: boolean; lane: Lane; offset: number;
+  t: number; airborne: boolean; /** 점프로 세기에는 낮은 뜀 */ hop?: boolean; duck: boolean; /** 무릎만 굽힌 것이 아니라 제대로 앉음 */ low: boolean; lane: Lane; offset: number;
   poses: Record<PoseName, number>;
 }
 export interface MotionState extends Sample {
@@ -219,8 +219,8 @@ export class MotionTracker {
   }
 
   record() {
-    const { t, airborne, duck, low, lane, offset, poses } = this.state;
-    this.history.push({ t, airborne, duck, low, lane, offset, poses });
+    const { t, airborne, hop, duck, low, lane, offset, poses } = this.state;
+    this.history.push({ t, airborne, hop, duck, low, lane, offset, poses });
     while (this.history.length && t - this.history[0].t > 1600) this.history.shift();
   }
 
@@ -239,6 +239,7 @@ export class MotionTracker {
     const bob = Math.min(0.2, Math.max(0, highs[Math.floor(highs.length * 0.9)] ?? 0)); // 뛰면서 생기는 평소 흔들림
     const before = r.find((v) => v.t >= t - 300) ?? r[0], sudden = (before.sh - s.sh) / base.torso > 0.13;
     const sameSize = Math.abs(s.width / m.width - 1) < 0.14; // 다가오면 몸이 커지므로 점프와 구분
+    st.hop = !st.airborne && !st.duck && up > 0.1 + bob && (before.sh - s.sh) / base.torso > 0.08 && sameSize && t - st.jumpAt > 900;
     const need = s.feet ? T.jump + bob * 0.5 : T.jumpNoFeet + bob;
     if (!st.airborne) {
       const both = s.feet ? footUp > T.foot : true;

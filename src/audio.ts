@@ -6,6 +6,8 @@ export function unlock() {
   void ctx.resume();
 }
 export function setMuted(m: boolean) { muted = m; localStorage.setItem('muted', m ? '1' : '0'); if (ctx) master.gain.value = m ? 0 : 0.55; }
+/** 영어 낱말을 읽는 동안 배경음악만 줄입니다. */
+export function duck(on: boolean) { if (ctx && bus) bus.gain.setTargetAtTime(on ? 0.28 : 1.1, ctx.currentTime, 0.06); }
 const hz = (n: number) => 440 * 2 ** ((n - 69) / 12);
 
 // ---------- 악기 ----------

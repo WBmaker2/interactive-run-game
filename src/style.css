@@ -191,3 +191,4 @@ body:not(.duo) .cue.boss { left: 27%; }
 .figure { position: relative; margin: 8px auto 20px; width: min(36vh, 360px); } .figure svg { width: 100%; height: min(36vh, 360px); display: block; } .figure .flip { display: block; transform: scaleX(-1); } .figure strong { position: absolute; right: -90px; top: 0; font: 400 72px/1 var(--display); color: #c93a22; }
 @media (max-width: 640px) { .figure strong { right: -20px; } }
 .klass .small .btn { padding: 6px 14px 8px; font-size: 18px; box-shadow: 0 4px 0 var(--ink); } .klass .hint + .row { margin-top: 12px; }
+.review button { margin-left: 8px; border: 2px solid var(--ink); border-radius: 10px; background: #fff; padding: 1px 9px 3px; font-size: 16px; cursor: pointer; vertical-align: 3px; } .review button:hover { background: #fff3c4; }

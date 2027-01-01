@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ACTION, BOSS, DRILLS, LEVELS, Tempo, TEMPO, settled, SETTLE, sway, applyVerdict, buildCourse, judge, newTally, poseDeck, SPRINT, stars, TILE, totals, winner, wins, type Obstacle } from '../src/course';
+import { ACTION, BOSS, DRILLS, LEVELS, Tempo, TEMPO, settled, SETTLE, sway, applyVerdict, buildCourse, judge, newTally, poseDeck, SPRINT, stars, TILE, totals, why, winner, wins, type Obstacle } from '../src/course';
 import { POSE_NAMES, zeroPoses, type Sample } from '../src/motion';
 const zero = zeroPoses();
 const hist = (f: (t: number) => Partial<Sample>): Sample[] => Array.from({ length: 60 }, (_, i) => { const t = 4000 + i * 33; return { t, airborne: false, duck: false, low: false, lane: 0 as const, offset: 0, poses: zero, ...f(t) }; });
@@ -142,5 +142,23 @@ describe('동작 연습', () => {
     }
     const c = (k: keyof typeof DRILLS) => buildCourse(DRILLS[k].level, 'normal', 3).obstacles;
     expect(c('chain').every((v) => v.chain)).toBe(true); expect(c('moving').every((v) => v.move)).toBe(true);
+  });
+});
+describe('놓친 까닭', () => {
+  const tc = 5000, late = (f: (t: number) => Partial<Sample>) => hist(f); // 4000~5950ms
+  const w = (k: Obstacle['kind'], f: (t: number) => Partial<Sample>, punch = NONE) => why(ob(k, k === 'pose' ? 'Y' : undefined), tc, late(f), punch);
+  const on = (a: number, b: number, s: Partial<Sample>) => (t: number) => (t >= a && t <= b ? s : {});
+  it('점프', () => {
+    expect(w('hurdle', on(4200, 4400, { airborne: true }))).toBe('early'); expect(w('hurdle', on(5250, 5500, { airborne: true }))).toBe('late');
+    expect(w('hurdle', on(4900, 5000, { hop: true }))).toBe('weak'); expect(w('hurdle', () => ({}))).toBe('none');
+  });
+  it('앉기', () => {
+    expect(w('face', on(4700, 5300, { duck: true }))).toBe('weak'); expect(w('face', on(4300, 4600, { duck: true, low: true }))).toBe('rose'); expect(w('face', on(5300, 5600, { duck: true, low: true }))).toBe('late');
+    expect(w('lowL', on(4500, 5400, { duck: true, low: true }))).toBe('side'); expect(w('lowL', on(4500, 5400, { lane: -1 }))).toBe('wrong'); expect(w('lowL', on(4500, 5400, { lane: 1 }))).toBe('weak');
+  });
+  it('옆으로, 펀치, 모양, 화면 밖', () => {
+    expect(w('blockL', on(4500, 5400, { lane: -1 }))).toBe('wrong'); expect(w('blockL', on(4500, 5400, { offset: 0.4 }))).toBe('side'); expect(w('blockL', on(4200, 4500, { lane: 1 }))).toBe('back'); expect(w('blockL', on(5250, 5500, { lane: 1, offset: 1 }))).toBe('late');
+    expect(w('bot', () => ({}), 4000)).toBe('early'); expect(w('bot', () => ({}), 5300)).toBe('late'); expect(w('bot', () => ({}))).toBe('none');
+    expect(w('pose', on(4500, 5400, { poses: { ...zero, Y: 0.3 } }))).toBe('weak'); expect(why(ob('hurdle'), tc, [], NONE)).toBe('hidden');
   });
 });

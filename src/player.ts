@@ -2,13 +2,20 @@
 import type * as THREE from 'three';
 import { Avatar } from './avatar';
 import * as audio from './audio';
-import { ACTION, BOSS, SPRINT, applyVerdict, settled, judge, newTally, type Action, type Obstacle, type Verdict } from './course';
+import { ACTION, BOSS, LATE, SPRINT, WATCH, applyVerdict, settled, judge, newTally, why, type Why, type Action, type Obstacle, type Verdict } from './course';
 import { flipArms, MotionTracker, POSES, T, type PoseDef, type PoseName } from './motion';
 import { solution } from './quiz';
+import * as voice from './say';
 import { PoseEye, type Camera } from './pose';
 import { drawPoseFigure, World, type Kit, type ViewMode } from './world';
 
 const LABEL: Record<Action, [string, string]> = { jump: ['점프!', '#2f6bff'], duck: ['앉아!', '#a63df5'], left: ['왼쪽!', '#e0357f'], right: ['오른쪽!', '#0f9d6b'], pose: ['포즈!', '#e58a00'], punch: ['펀치!', '#ff5a3c'], run: ['뛰어!', '#d9480f'], duckL: ['앉아서 왼쪽!', '#a63df5'], duckR: ['앉아서 오른쪽!', '#a63df5'], quiz: ['정답 쪽으로!', '#1c2250'], boss: ['연속 펀치!', '#c92a2a'] };
+/** 놓친 까닭을 알려 주는 말 */
+const HINT: Record<Exclude<Why, 'none'>, string | Partial<Record<Action, string>>> = {
+  early: '조금 빨랐어요!', late: '조금 늦었어요!', wrong: '반대쪽이에요!', side: '더 옆으로!', rose: '끝까지 앉아요!', back: '조금 더 버텨요!', hidden: '화면 안에서 해요!',
+  weak: { jump: '더 높이!', pose: '모양을 더 크게!', run: '더 빨리 뛰어요!', duck: '더 낮게!', duckL: '더 낮게!', duckR: '더 낮게!' },
+};
+const hint = (w: Why, a: Action) => { if (w === 'none') return null; const h = HINT[w]; return typeof h === 'string' ? h : h[a] ?? null; };
 export const NAMES = ['왼쪽 선수', '오른쪽 선수'];
 
 export function icon(a: Action | 'look', color = '#1c2250', pose: PoseName = 'Y', flip = false) {
@@ -40,6 +47,8 @@ export class Player {
   get moved() { const s = this.tracker.state, a = this.start; return { jumps: s.jumps - a.jumps, squats: s.squats - a.squats, steps: s.steps - a.steps, punches: s.punches - a.punches }; }
   px = 0; /** 판정이 날 때마다 부릅니다(자동 난이도) */ onVerdict: ((v: Verdict) => void) | null = null;
   /** 코스의 원래 속도. 움직이는 벽이 멈추는 자리는 이 속도로 정합니다. */ private base = 8;
+  /** 놓친 까닭을 더 지켜보는 장애물과, 이번 단계에서 알려 준 말들 */
+  private watch: { ob: Obstacle; tc: number } | null = null; hints: string[] = [];
   private pending: { ob: Obstacle; tc: number }[] = []; private nextOb = 0; private cueFor = -1; private lastSteps = 0; private lastPunches = 0; private jumpT = -1; private jumpSeen = -1e9;
 
   constructor(readonly id: number, private cam: Camera, renderer: THREE.WebGLRenderer, kit: Kit) {
@@ -54,7 +63,7 @@ export class Player {
 
   /** 새 단계 시작. 대결에서도 두 선수가 똑같은 장애물을 만나도록 같은 코스를 받아 복사해 씁니다. */
   begin(obs: Obstacle[], speed: number) {
-    this.obstacles = obs.map((o) => ({ ...o })); this.tally = newTally(); this.pending = []; this.nextOb = 0; this.cueFor = -1; this.lostSince = 0; this.base = speed;
+    this.obstacles = obs.map((o) => ({ ...o })); this.tally = newTally(); this.pending = []; this.watch = null; this.hints = []; this.nextOb = 0; this.cueFor = -1; this.lostSince = 0; this.base = speed;
     const s = this.tracker.state; this.lastSteps = s.steps; this.lastPunches = s.punches; this.start = { jumps: s.jumps, squats: s.squats, steps: s.steps, punches: s.punches };
     this.world.setCourse(this.obstacles, speed); this.drawScore();
   }
@@ -75,14 +84,15 @@ export class Player {
     for (const p of this.pending) {
       p.tc = p.ob.d > dist ? now + ((p.ob.d - dist) / sp) * 1000 : p.tc; // 프레임이 밀려도 통과 시각을 정확히
       const v = judge(p.ob, p.tc, now, this.tracker.history, st.punchAt);
-      if (v) { p.ob.verdict = v; this.settle(p.ob, v); }
+      if (v) { p.ob.verdict = v; this.settle(p.ob, v, p.tc); }
     }
     this.pending = this.pending.filter((p) => !p.ob.verdict);
+    if (this.watch) { const { ob, tc } = this.watch, h = hint(why(ob, tc, this.tracker.history, st.punchAt), ACTION[ob.kind]); if (h) { this.watch = null; this.hints.push(h); this.pop(h, '#ffffff'); } else if (now > tc + LATE + WATCH) this.watch = null; }
     const up = obs.find((o) => !o.verdict && o.d > dist - 1), cue = this.$('.cue');
     if (up?.quiz && (up.id > 0 || up.d - dist < sp * 6)) { // 퀴즈는 앞 문제를 지나자마자 크게 보여 줍니다.
       if (this.cueFor !== up.id) {
         this.cueFor = up.id; const { q, ask, left, right } = up.quiz, [l, m, r] = [left, q, right].map((t) => { const e = document.createElement('b'), n = [...t].length; e.textContent = t; e.className = n > 14 ? 'long' : n > 6 ? 'mid' : ''; return e.outerHTML; });
-        cue.innerHTML = `<div class="q">${m}${ask ? `<small>${ask}</small>` : ''}</div><div class="pick"><span>${icon('left', '#fff')}${l}</span><span>${r}${icon('right', '#fff')}</span></div>`; cue.style.background = ''; cue.className = 'cue quiz on'; if (!this.id) audio.sfx.cue();
+        cue.innerHTML = `<div class="q">${m}${ask ? `<small>${ask}</small>` : ''}</div><div class="pick"><span>${icon('left', '#fff')}${l}</span><span>${r}${icon('right', '#fff')}</span></div>`; cue.style.background = ''; cue.className = 'cue quiz on'; if (!this.id) { audio.sfx.cue(); this.read(voice.before(up.quiz)); }
       }
       cue.querySelectorAll('.pick span').forEach((e, i) => e.classList.toggle('on', st.lane === (i ? 1 : -1)));
     } else if (up && !up.quiz && (up.start ?? up.d) - dist < sp * 1.75) {
@@ -96,9 +106,11 @@ export class Player {
     } else if (cue.className !== 'cue') cue.className = 'cue';
     this.$('.run b').style.width = `${st.run * 100}%`;
   }
-  private settle(ob: Obstacle, v: Verdict) {
-    const gain = applyVerdict(this.tally, v, this.tracker.state.run, ob.kind === 'boss' ? BOSS.weight : 1); this.drawScore(); this.world.resolve(ob, v); this.onVerdict?.(v);
-    if (v === 'miss') { audio.sfx.miss(); const h = this.tracker.history, half = ACTION[ob.kind].startsWith('duck') && !h.some((s) => s.low && s.t > h.at(-1)!.t - 420); this.pop(ob.quiz ? `정답은 ${solution(ob.quiz)}` : half ? '더 낮게!' : ob.kind === 'boss' ? '대장이 버텼어요' : '아쉬워요', '#ffffff'); return; }
+  /** 영어 낱말 읽기. 소리를 껐으면 읽지 않습니다. */
+  private read(text: string | null) { if (text && !audio.muted && voice.enabled()) voice.say(text, audio.duck); }
+  private settle(ob: Obstacle, v: Verdict, tc: number) {
+    const gain = applyVerdict(this.tally, v, this.tracker.state.run, ob.kind === 'boss' ? BOSS.weight : 1); this.drawScore(); this.world.resolve(ob, v); this.onVerdict?.(v); if (ob.quiz && !this.id) this.read(voice.after(ob.quiz));
+    if (v === 'miss') { audio.sfx.miss(); const h = ob.quiz ? null : hint(why(ob, tc, this.tracker.history, this.tracker.state.punchAt), ACTION[ob.kind]); if (h) this.hints.push(h); else if (!ob.quiz && ob.kind !== 'boss') this.watch = { ob, tc }; this.pop(ob.quiz ? `정답은 ${solution(ob.quiz)}` : h ?? (ob.kind === 'boss' ? '대장이 버텼어요' : '아쉬워요'), '#ffffff'); return; }
     if (ob.kind === 'bot') audio.sfx.punch();
     if (ob.kind === 'boss') { audio.sfx[v === 'perfect' ? 'boom' : 'good'](); this.pop(`${v === 'perfect' ? '쓰러뜨렸다!' : '도망갔다!'} +${gain}`, v === 'perfect' ? '#ffd23f' : '#7df5df'); if (v === 'perfect') this.celebrate(60); return; }
     if (v === 'perfect') { audio.sfx.perfect(this.tally.combo); this.pop(`${ob.quiz ? '정답!' : '완벽!'} +${gain}`, '#ffd23f'); this.world.burst(this.world.player.position.clone().setY(1.6), 16); }
