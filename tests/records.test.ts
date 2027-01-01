@@ -14,7 +14,7 @@ describe('기록과 배지', () => {
     expect(award(r, D, { stage: t })).toEqual(['first', 'star3', 'clean', 'combo10']); expect(award(r, D, { stage: t })).toEqual([]);
     addMoves(r, { jumps: 99, squats: 100, steps: 999, punches: 1 }); expect(award(r, D)).toEqual(['squat100']);
     addMoves(r, { jumps: 1, squats: 0, steps: 1, punches: 0 }); expect(award(r, D)).toEqual(['jump100', 'step1000']);
-    expect(award(r, D, { duo: true })).toEqual(['duo']);
+    expect(award(r, D, { duo: true })).toEqual(['duo']); expect(award(r, D, { team: false })).toEqual([]); expect(award(r, D, { team: true })).toEqual(['team']);
     for (let i = 1; i < 5; i++) addStage(r, i, tally({ perfect: 6, miss: 4, score: 1 })); expect(award(r, D)).toEqual(['all']);
     for (let i = 1; i < 5; i++) addStage(r, i, tally({ perfect: 9, score: 1 })); expect(award(r, D)).toEqual(['allStars']);
     for (const d of Object.keys(DRILLS) as Drill[]) { expect(award(r, D)).toEqual([]); addDrill(r, d, tally({ miss: 8 })); addDrill(r, d, tally({ good: 1 })); } expect(award(r, D)).toEqual(['drills']);

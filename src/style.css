@@ -197,3 +197,13 @@ body:not(.duo) .cue.boss { left: 27%; }
 .duo .spot { display: grid; grid-template-columns: auto 1fr; align-items: center; margin: 8px 0; } .duo .spot .meter, .duo .spot p { grid-column: 1 / -1; } .duo .spot p { margin: 0; }
 .duo .spot .how { grid-area: 1 / 2; justify-self: end; margin: 0; font-size: 0; } .duo .how select { padding: 4px 10px; }
 .duo .setup { font-size: 18px; }
+
+/* ---------- 이름별 기록, 둘이 협동 ---------- */
+.people .now { background: var(--sun-soft, #fdf0c4); border-radius: 12px; padding: 10px; } .people [hidden] { display: none; }
+.keep { display: flex; gap: 10px; align-items: center; margin-top: 12px; font-size: 19px; cursor: pointer; } .editor .keep input { width: 24px; height: 24px; padding: 0; flex: none; }
+#hud:has(#teambar:not([hidden])) { z-index: 1; } #teambar { position: absolute; top: 60px; left: 50%; transform: translateX(-50%); width: min(36vw, 560px); text-align: center; white-space: nowrap; font: 400 clamp(17px, 1.9vw, 28px)/1.2 var(--display); color: var(--ink); border: 4px solid var(--ink); border-radius: 16px; padding: 4px 10px 6px; background: linear-gradient(90deg, #8be8dc var(--at, 0%), #fff 0); }
+#teambar[hidden] { display: none; } #teambar.done { background: var(--sun); }
+.teaming .score { top: 112px; } .teaming.quizzing .cue.quiz { top: 190px; }
+.shared { --p0: #19b7a6; --p1: #ff5a3c; margin: 16px 0; text-align: center; } .shared > strong { display: block; font: 400 clamp(44px, 7vw, 76px)/1.1 var(--display); } .shared > span { font-size: 22px; }
+.both { display: flex; height: 26px; margin: 12px 0 6px; border: 4px solid var(--ink); border-radius: 14px; overflow: hidden; background: #fff; } .both .p0 { background: var(--p0); } .both .p1 { background: var(--p1); } .parts { display: flex; justify-content: space-between; gap: 16px; font-size: 20px; }
+@media (max-width: 760px) { #teambar { top: 108px; width: 88vw; } .teaming .score { top: 156px; } }

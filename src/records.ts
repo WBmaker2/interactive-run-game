@@ -3,7 +3,7 @@ import { QUIZ_COUNT, SUBJECT_IDS, type Subject } from './quiz';
 import { DRILLS, LEVELS, stars, type Drill, type Tally } from './course';
 
 export interface Moves { jumps: number; squats: number; steps: number; punches: number }
-export type Badge = 'first' | 'star3' | 'clean' | 'combo10' | 'combo20' | 'all' | 'allStars' | 'jump100' | 'squat100' | 'step1000' | 'drills' | 'duo' | 'quiz10' | 'quiz100' | 'boss1' | 'boss10';
+export type Badge = 'first' | 'star3' | 'clean' | 'combo10' | 'combo20' | 'all' | 'allStars' | 'jump100' | 'squat100' | 'step1000' | 'drills' | 'duo' | 'team' | 'quiz10' | 'quiz100' | 'boss1' | 'boss10';
 export interface Records { stages: { stars: number; score: number }[]; moves: Moves; drills: Drill[]; /** 맞힌 문제를 모두 더한 수와, 과목마다 한 번에 가장 많이 맞힌 수 */ quiz: { right: number; best: Record<Subject, number> }; /** 쓰러뜨린 대장 로봇 수 */ bosses: number; /** 받은 배지와 받은 날 */ badges: Partial<Record<Badge, string>> }
 export const MOVES: [keyof Moves, string, string][] = [['jumps', '점프', '번'], ['squats', '앉기', '번'], ['steps', '발걸음', '보'], ['punches', '펀치', '번']];
 export const BADGES: Record<Badge, { label: string; how: string }> = {
@@ -19,6 +19,7 @@ export const BADGES: Record<Badge, { label: string; how: string }> = {
   step1000: { label: '천 걸음', how: '제자리에서 모두 1,000보 뛰기' },
   drills: { label: '연습 벌레', how: '열 가지 동작 모두 연습하기' },
   duo: { label: '멋진 승부', how: '둘이 대결을 끝까지 하기' },
+  team: { label: '환상의 짝꿍', how: '둘이 협동에서 모든 단계의 목표 이루기' },
   quiz10: { label: '만점 박사', how: '퀴즈 열 문제를 모두 맞히기' },
   quiz100: { label: '퀴즈왕', how: '퀴즈를 모두 100문제 맞히기' },
   boss1: { label: '대장 격파', how: '단계 끝에서 대장 로봇 쓰러뜨리기' },
@@ -55,13 +56,13 @@ export function addDrill(r: Records, d: Drill, t: Tally) { if (t.perfect + t.goo
 export function addQuiz(r: Records, /** 직접 만든 문제면 null: 맞힌 수만 더합니다 */ s: Subject | null, t: Tally) { const n = t.perfect + t.good; r.quiz.right += n; if (s) r.quiz.best[s] = Math.max(r.quiz.best[s], n); }
 
 /** 새로 받게 된 배지를 기록하고 돌려줍니다. now 는 방금 끝낸 것 */
-export function award(r: Records, day: string, now: { stage?: Tally; duo?: boolean } = {}): Badge[] {
+export function award(r: Records, day: string, now: { stage?: Tally; duo?: boolean; team?: boolean } = {}): Badge[] {
   const t = now.stage, got: Record<Badge, boolean> = {
     first: r.stages.some((s) => s.stars > 0), star3: r.stages.some((s) => s.stars === 3), clean: !!t && t.miss === 0 && t.perfect + t.good > 0,
     combo10: !!t && t.best >= 10, combo20: !!t && t.best >= 20,
     all: r.stages.every((s) => s.stars > 0), allStars: r.stages.every((s) => s.stars === 3),
     jump100: r.moves.jumps >= 100, squat100: r.moves.squats >= 100, step1000: r.moves.steps >= 1000,
-    drills: r.drills.length === DRILL_IDS.length, duo: !!now.duo,
+    drills: r.drills.length === DRILL_IDS.length, duo: !!now.duo, team: !!now.team,
     quiz10: SUBJECT_IDS.some((s) => r.quiz.best[s] === QUIZ_COUNT), quiz100: r.quiz.right >= 100,
     boss1: r.bosses >= 1, boss10: r.bosses >= 10,
   };

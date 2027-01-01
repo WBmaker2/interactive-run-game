@@ -231,4 +231,11 @@ export type Winner = 0 | 1 | null;
 export type Round = [number, number];
 export const winner = ([a, b]: Round): Winner => (a === b ? null : a > b ? 0 : 1);
 export const totals = (rounds: Round[]): Round => rounds.reduce<Round>((t, r) => [t[0] + r[0], t[1] + r[1]], [0, 0]);
+/** 둘이 협동: 두 사람의 점수를 더해 넘어야 하는 목표. 두 사람 모두 셋 중 둘을 완벽하게 해내면 이르는 점수이고, 한 사람이 더 잘하면 다른 사람 몫을 채울 수 있습니다. */
+export function teamGoal(list: Obstacle[]): number {
+  const t = newTally(); list.forEach((o, i) => applyVerdict(t, i % 3 === 2 && o.kind !== 'boss' ? 'miss' : 'perfect', 0, o.kind === 'boss' ? BOSS.weight : 1));
+  return Math.max(100, Math.round((t.score * 2) / 100) * 100);
+}
+/** 협동 퀴즈에서 두 사람이 함께 맞혀야 하는 수(열 번 중 일곱 번) */
+export const teamQuizGoal = (questions: number) => Math.ceil(questions * 2 * 0.7);
 export const wins = (rounds: Round[]): Round => [rounds.filter((r) => winner(r) === 0).length, rounds.filter((r) => winner(r) === 1).length];

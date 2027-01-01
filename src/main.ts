@@ -3,12 +3,13 @@ import '@fontsource/black-han-sans/korean-400.css'; import '@fontsource/black-ha
 import './style.css';
 import type * as THREE from 'three';
 import * as audio from './audio';
-import { ACTION, DRILLS, LEVELS, Tempo, buildCourse, poseDeck, stars, totals, winner, wins, type Action, type Drill, type Obstacle, type Pace, type Round, type Winner } from './course';
+import { ACTION, DRILLS, LEVELS, Tempo, buildCourse, poseDeck, stars, teamGoal, teamQuizGoal, totals, winner, wins, type Action, type Drill, type Obstacle, type Pace, type Round, type Winner } from './course';
 import { icon, NAMES, Player, sign } from './player';
 import { classLevel, deal, finish, makeGroups, MAX, newClass, nextTurn, parseClass, parseNames, restart, SIZE, standings, started, uneven, type Klass, type Size, type Standing, type Turn } from './klass';
 import { FIT, type PoseName, type Style } from './motion';
 import { drillName, drillTip, isStyle, move, STYLE_IDS, STYLES } from './style';
 import { Camera } from './pose';
+import * as folk from './people';
 import { addDrill, addMoves, addQuiz, addStage, award, BADGE_IDS, BADGES, emptyRecords, MOVES, parseRecords, type Badge } from './records';
 import { checkPack, decodePack, encodePack, esc, LIMIT, parseLines, parsePacks, type Item, type Pack } from './pack';
 import { buildQuiz, layQuiz, level as quizLevel, PACK_THEME, packQuestions, QUIZ_COUNT, solution, SUBJECT_IDS, SUBJECTS, type Subject } from './quiz';
@@ -31,11 +32,16 @@ let level = 0, course = buildCourse(LEVELS[0], 'normal', 1), dist = 0;
 let from = 0, drill: Drill | null = null, set = false;
 /** 움직임 방식 [혼자 또는 왼쪽 선수, 오른쪽 선수]. 수업에서는 학생마다 따로 기억합니다. */
 const styles = ['style0', 'style1'].map((k) => { const v = store.get(k, 'full'); return isStyle(v) ? v : 'full'; }) as [Style, Style];
-const styleOf = (i: number): Style => (klass && who ? member(who).style ?? 'full' : styles[i]);
-function setStyle(i: number, s: Style) { if (klass && who) { const m = member(who); if (s === 'full') delete m.style; else m.style = s; saveClass(); } else { styles[i] = s; store.set(`style${i}`, s); } }
+/** 이름을 골라 혼자 할 때는 그 사람의 방식. 둘이 할 때 왼쪽 선수는 다른 사람일 수 있어 섞지 않습니다. */
+const solo = () => (duo() ? undefined : folk.current(people));
+const styleOf = (i: number): Style => { const p = solo(); return klass && who ? member(who).style ?? 'full' : p ? p.style ?? 'full' : styles[i]; };
+function setStyle(i: number, s: Style) { if (klass && who) { const m = member(who); if (s === 'full') delete m.style; else m.style = s; saveClass(); } else if (solo()) { const p = solo()!; if (s === 'full') delete p.style; else p.style = s; savePeople(); } else { styles[i] = s; store.set(`style${i}`, s); } }
 const guides = () => players.filter((p) => STYLES[p.style].guide).map((p) => `<p>${duo() ? `${NAMES[p.id]}: ` : ''}${STYLES[p.style].guide}</p>`).join('');
 /** 퀴즈 달리기 중인 과목(아니면 null)과 고른 사람 수 */
-let quiz: Subject | 'mine' | null = null, quizSeats: 1 | 2 = 1;
+let quiz: Subject | 'mine' | null = null, quizWay: '1' | '2' | 'team' = '1';
+/** 둘이 협동 중인지, 이번 목표와 단계마다의 목표. 퀴즈는 맞힌 수, 나머지는 점수를 더합니다. */
+let team = false, goal = 0, reached = false, goals: number[] = [];
+const together = () => players.reduce((n, p) => n + (quiz ? p.tally.perfect + p.tally.good : p.tally.score), 0);
 /** 직접 만든 문제 묶음들과, 지금 하는 묶음(quiz 가 'mine' 일 때) */
 const PACKS = 'sky-run-quizzes';
 let packs = parsePacks(store.get(PACKS, '')), pack: Pack | null = null;
@@ -54,8 +60,15 @@ let frames = { t: 0, n: 0, fps: 0 };
 const nextPose = poseDeck();
 /** 같은 주소(github.io)의 다른 앱과 섞이지 않도록 고유한 이름으로 저장합니다. */
 const KEY = 'sky-run-records';
-let records = parseRecords(store.get(KEY, ''));
-const saveRecords = () => { try { store.set(KEY, JSON.stringify(records)); } catch (e) { console.warn('기록을 저장하지 못했어요.', e); } };
+/** 이름별 기록. 이름을 고르지 않았으면 예전부터 쓰던 자리(KEY, best)에 쌓습니다. */
+const PEOPLE = 'sky-run-people', people = folk.parsePeople(store.get(PEOPLE, ''));
+const savePeople = () => { try { store.set(PEOPLE, JSON.stringify(people)); return true; } catch (e) { console.warn('이름별 기록을 저장하지 못했어요.', e); return false; } };
+const guest = () => ({ best: Number(store.get('best', '0')) || 0, records: parseRecords(store.get(KEY, '')) });
+const myRecords = () => folk.current(people)?.records ?? guest().records;
+const bestOf = () => folk.current(people)?.best ?? guest().best;
+function setBest(n: number) { const p = folk.current(people); if (p) { p.best = n; savePeople(); } else if (n) store.set('best', String(n)); else localStorage.removeItem('best'); }
+let records = myRecords();
+const saveRecords = () => { const p = folk.current(people); if (p) { p.records = records; savePeople(); return; } try { store.set(KEY, JSON.stringify(records)); } catch (e) { console.warn('기록을 저장하지 못했어요.', e); } };
 const today = () => new Date().toLocaleDateString('sv-SE'); // 2027-01-01 모양
 
 // ---------- 화면 ----------
@@ -91,18 +104,18 @@ function layout() {
 function scenery(theme: number) { dist = 0; players.forEach((p) => { p.world.setTheme(theme); p.world.setCourse([]); }); }
 
 function title() {
-  mode = 'title'; drill = null; quiz = null; pack = null; klass = null; who = null; if (location.hash) history.replaceState(null, '', location.pathname + location.search); set = false; seat(1); players[0].style = styles[0]; scenery(0); hudOn(false); audio.stopMusic();
-  const best = store.get('best', '');
+  mode = 'title'; drill = null; quiz = null; pack = null; klass = null; who = null; team = false; if (location.hash) history.replaceState(null, '', location.pathname + location.search); set = false; seat(1); players[0].style = styleOf(0); scenery(0); hudOn(false); audio.stopMusic();
+  const best = bestOf(), me = folk.current(people);
   screen(`<section class="title"><h1>하늘길 달리기</h1>
     <p class="lead">웹캠 앞에서 뛰고, 앉고, 피하세요. 화면 속 캐릭터가 내 동작을 그대로 따라 합니다.</p>
-    <div class="row"><button class="btn main" data-go>혼자 하기</button><button class="btn main" id="duo">둘이 대결하기</button><button class="btn main" id="quiz">퀴즈 달리기</button><button class="btn" id="klass">수업용 모드</button><button class="btn" id="drills">동작 연습하기</button><button class="btn" id="records">기록과 배지</button></div>
+    <div class="row"><button class="btn main" data-go>혼자 하기</button><button class="btn main" id="duo">둘이 대결</button><button class="btn main" id="team">둘이 협동</button><button class="btn main" id="quiz">퀴즈 달리기</button><button class="btn" id="klass">수업용 모드</button><button class="btn" id="drills">동작 연습하기</button><button class="btn" id="records">기록과 배지</button><button class="btn" id="person">${me ? `하는 사람: ${esc(me.name)}` : '이름 고르기'}</button></div>
     <div class="opts">${seg('from', '시작 단계', LEVELS.map((_, i) => [String(i), `${i + 1}단계${records.stages[i].stars ? `<small>${starLine(records.stages[i].stars)}</small>` : ''}`] as [string, string]), String(from), (v) => { from = Number(v); })}
-    ${seg<Style>('style', '움직임 방식', STYLE_IDS.map((s) => [s, STYLES[s].label] as [Style, string]), styles[0], (v) => { setStyle(0, v); players[0].style = v; })}
+    ${seg<Style>('style', '움직임 방식', STYLE_IDS.map((s) => [s, STYLES[s].label] as [Style, string]), styleOf(0), (v) => { setStyle(0, v); players[0].style = v; })}
     ${seg('view', '내 모습을 보여 주는 방식', VIEWS, view, (v) => void setView(v))}
     ${seg<Pace>('pace', '빠르기', [['easy', '천천히'], ['normal', '보통'], ['fast', '빠르게']], pace, (v) => { pace = v; store.set('pace', v); })}
     ${seg('auto', '실력에 맞춰 조절 (혼자)', [['1', '켜기'], ['0', '끄기']], auto ? '1' : '0', (v) => { auto = v === '1'; store.set('auto', v); })}</div>
-    ${best ? `<p class="lead" style="margin:20px 0 0">혼자 하기 최고 점수 ${Number(best).toLocaleString()}점</p>` : ''}</section>`, false, () => void setup(1));
-  $('#duo').onclick = () => void setup(2); $('#quiz').onclick = pickQuiz; $('#klass').onclick = openClass; $('#drills').onclick = pick; $('#records').onclick = showRecords;
+    ${best ? `<p class="lead" style="margin:8px 0 0;font-size:19px">혼자 하기 최고 점수 ${best.toLocaleString()}점</p>` : ''}</section>`, false, () => void setup(1));
+  $('#duo').onclick = () => void setup(2); $('#team').onclick = () => { team = true; void setup(2); }; $('#person').onclick = pickPerson; $('#quiz').onclick = pickQuiz; $('#klass').onclick = openClass; $('#drills').onclick = pick; $('#records').onclick = showRecords;
 }
 
 // ---------- 수업용 모드 ----------
@@ -210,30 +223,63 @@ function stretch(kind: 'warm' | 'cool') {
 
 // ---------- 기록과 배지 ----------
 const starLine = (n: number) => `<span class="sl" role="img" aria-label="별 ${n}개"><b>${'★'.repeat(n)}</b>${'★'.repeat(3 - n)}</span>`;
+const starLine3 = (r: typeof records) => `별 ${r.stages.reduce((n, s) => n + s.stars, 0)}개, 배지 ${BADGE_IDS.filter((b) => r.badges[b]).length}개`;
 const medal = (b: Badge) => {
-  const art: Record<Badge, string> = { first: icon('run'), star3: '<em>★</em>', clean: '<em>0</em>', combo10: '<em>10</em>', combo20: '<em>20</em>', all: '<em>5</em>', allStars: '<em>15★</em>', jump100: icon('jump'), squat100: icon('duck'), step1000: '<em>1000</em>', drills: icon('pose'), duo: '<em>2인</em>', quiz10: '<em>만점</em>', quiz100: '<em>?</em>', boss1: icon('punch'), boss10: '<em>10대장</em>' };
+  const art: Record<Badge, string> = { first: icon('run'), star3: '<em>★</em>', clean: '<em>0</em>', combo10: '<em>10</em>', combo20: '<em>20</em>', all: '<em>5</em>', allStars: '<em>15★</em>', jump100: icon('jump'), squat100: icon('duck'), step1000: '<em>1000</em>', drills: icon('pose'), duo: '<em>2인</em>', team: '<em>협동</em>', quiz10: '<em>만점</em>', quiz100: '<em>?</em>', boss1: icon('punch'), boss10: '<em>10대장</em>' };
   return `<span class="medal" aria-hidden="true">${art[b]}</span>`;
 };
 /** 결과 화면에 붙이는 새 배지 알림 */
 const freshBadges = (got: Badge[]) => (got.length ? `<div class="fresh"><strong>새 배지를 받았어요!</strong>${got.map((b) => `<div>${medal(b)}${BADGES[b].label}</div>`).join('')}</div>` : '');
 function showRecords() {
-  mode = 'pick'; const n = BADGE_IDS.filter((b) => records.badges[b]).length, best = Number(store.get('best', '0'));
-  screen(`<section class="panel records"><h2>기록과 배지</h2>
+  mode = 'pick'; const n = BADGE_IDS.filter((b) => records.badges[b]).length, best = bestOf(), me = folk.current(people);
+  screen(`<section class="panel records"><h2>${me ? `${esc(me.name)}의 기록과 배지` : '기록과 배지'}</h2>
     <table class="rounds"><tr><th>단계</th><th>별</th><th>최고 점수</th></tr>${LEVELS.map((l, i) => { const s = records.stages[i]; return `<tr><th>${i + 1}단계 ${l.name}</th><td>${starLine(s.stars)}</td><td>${s.score ? s.score.toLocaleString() : '아직 없음'}</td></tr>`; }).join('')}${best ? `<tr><th>한 번에 모은 최고 점수</th><td></td><td>${best.toLocaleString()}</td></tr>` : ''}</table>
     <h3>지금까지 움직인 횟수</h3><div class="stats">${MOVES.map(([k, label, unit]) => `<div>${label}<strong>${records.moves[k].toLocaleString()}${unit}</strong></div>`).join('')}</div>
     <h3>퀴즈 달리기</h3><div class="stats">${SUBJECT_IDS.map((s) => `<div>${SUBJECTS[s].label}<strong>${records.quiz.best[s]}/${QUIZ_COUNT}</strong></div>`).join('')}<div>모두 맞힌 문제<strong>${records.quiz.right.toLocaleString()}개</strong></div></div>
     <h3>배지 ${BADGE_IDS.length}개 중 ${n}개</h3><div class="badges">${BADGE_IDS.map((b) => `<div class="${records.badges[b] ? 'got' : ''}">${medal(b)}<strong>${BADGES[b].label}</strong><small>${BADGES[b].how}</small><small>${records.badges[b] ? `${records.badges[b]!.replaceAll('-', '. ')}. 받음` : '아직 못 받음'}</small></div>`).join('')}</div>
-    <div class="row"><button class="btn main" id="home">처음으로</button><button class="btn" id="wipe">기록 지우기</button></div>
-    <p class="hint">기록은 이 브라우저에만 저장됩니다. 점프 없이 하거나 의자에 앉아서 하면 만세를 점프로, 숙이기를 앉기로, 팔 흔들기를 발걸음으로 셉니다. 별과 점수는 혼자 할 때, 움직인 횟수와 퀴즈는 둘이 대결할 때를 빼고 쌓입니다.</p></section>`);
+    <div class="row"><button class="btn main" id="home">처음으로</button><button class="btn" id="person">다른 이름 보기</button><button class="btn" id="wipe">${me ? '이 이름의 기록 지우기' : '기록 지우기'}</button></div>
+    <p class="hint">기록은 이 브라우저에만 저장됩니다. 점프 없이 하거나 의자에 앉아서 하면 만세를 점프로, 숙이기를 앉기로, 팔 흔들기를 발걸음으로 셉니다. 별과 점수는 혼자 할 때, 움직인 횟수와 퀴즈는 둘이 할 때를 빼고 쌓입니다. 둘이 대결과 협동의 배지는 첫 화면에서 고른 이름이 받습니다.</p></section>`);
+  $('#home').onclick = title; $('#person').onclick = pickPerson;
+  $('#wipe').onclick = (e) => { const b = e.currentTarget as HTMLButtonElement; if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = '정말 지울까요? 되돌릴 수 없어요'; return; } records = emptyRecords(); saveRecords(); setBest(0); showRecords(); };
+}
+
+/** 누가 하는지 고르기. 이름마다 기록이 따로 쌓입니다. */
+function pickPerson() {
+  mode = 'pick'; const g = guest(), some = folk.hasRecords(g.records, g.best); let fixing = '';
+  const sum = (r: typeof records, best: number) => `<span>${starLine3(r)}${best ? `, 최고 ${best.toLocaleString()}점` : ''}</span>`, now = (on: boolean) => `<button class="btn main" data-do="use">${on ? '이어서 하기' : '고르기'}</button>`;
+  screen(`<section class="panel editor people"><h2>누가 하나요?</h2><p>고른 이름으로 혼자 하기의 점수와 배지가 따로 쌓여요.</p>
+    <ul class="packs">${people.list.map((p, i) => `<li data-at="${i}" class="${p.name === people.now ? 'now' : ''}"><strong>${esc(p.name)}</strong>${sum(p.records, p.best)}${now(p.name === people.now)}<button class="btn" data-do="fix">고치기</button><button class="btn" data-do="del">지우기</button></li>`).join('')}
+    <li data-at="-1" class="${people.now ? '' : 'now'}"><strong>이름 없이</strong>${sum(g.records, g.best)}${now(!people.now)}</li></ul>
+    <form id="add" style="margin-top:22px"><label class="opt"><span id="ask">새 이름 (${folk.PEOPLE.name}자까지)</span><input id="pname" maxlength="${folk.PEOPLE.name * 2}" autocomplete="off" /></label>
+    ${some ? '<label class="keep" id="keep"><input type="checkbox" id="carry" /> “이름 없이” 쌓인 기록을 이 이름으로 옮기기</label>' : ''}
+    <p class="err" id="perr" role="alert" hidden></p><div class="row" style="margin-top:14px"><button class="btn main" id="save">이름 넣기</button><button type="button" class="btn" id="home">처음으로</button></div></form>
+    <p class="hint">이름과 기록은 이 브라우저에만 저장되고 밖으로 보내지 않습니다. 별명을 써도 돼요. 수업용 모드의 명단과는 따로입니다.</p></section>`);
+  const err = (m: string) => { const e = $('#perr'); e.textContent = m; e.hidden = !m; }, field = $<HTMLInputElement>('#pname');
+  const use = () => { records = myRecords(); title(); }, lost = '이 브라우저에 저장하지 못했어요. 시크릿 창이라면 일반 창에서 다시 해 주세요.';
   $('#home').onclick = title;
-  $('#wipe').onclick = (e) => { const b = e.currentTarget as HTMLButtonElement; if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = '정말 지울까요? 되돌릴 수 없어요'; return; } records = emptyRecords(); saveRecords(); localStorage.removeItem('best'); showRecords(); };
+  document.querySelectorAll<HTMLElement>('[data-at]').forEach((li) => li.querySelectorAll<HTMLButtonElement>('[data-do]').forEach((b) => (b.onclick = () => {
+    const p = people.list[Number(li.dataset.at)] as folk.Person | undefined;
+    if (b.dataset.do === 'use') { people.now = p?.name ?? ''; savePeople(); use(); }
+    else if (b.dataset.do === 'fix') { fixing = p!.name; field.value = fixing; $('#ask').textContent = '고칠 이름'; $('#save').textContent = '이름 바꾸기'; if (some) $('#keep').hidden = true; err(''); field.focus(); field.select(); }
+    else if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = '기록까지 지울까요?'; }
+    else { folk.remove(people, p!.name); savePeople(); records = myRecords(); pickPerson(); }
+  })));
+  $<HTMLFormElement>('#add').onsubmit = (e) => {
+    e.preventDefault(); const { name, problem } = folk.checkName(people, field.value, fixing); if (problem) return err(problem);
+    if (fixing) { const old = fixing; folk.rename(people, old, name); if (!savePeople()) { folk.rename(people, name, old); return err(lost); } return pickPerson(); }
+    const carry = some && $<HTMLInputElement>('#carry').checked, was = people.now; folk.add(people, name, carry ? g : undefined);
+    if (!savePeople()) { folk.remove(people, name); people.now = was; return err(lost); }
+    if (carry) { localStorage.removeItem(KEY); localStorage.removeItem('best'); } // 새 이름으로 저장된 것을 확인한 뒤에만 옛 자리를 비웁니다.
+    use();
+  };
 }
 
 // ---------- 퀴즈 달리기 ----------
+const seats = () => seg('seats', '몇 명이 하나요?', [['1', '혼자'], ['2', '둘이 대결'], ['team', '둘이 협동']], quizWay, (v) => { quizWay = v; });
 function pickQuiz() {
-  mode = 'pick'; quiz = null; hudOn(false); audio.stopMusic(); scenery(0);
+  mode = 'pick'; quiz = null; team = false; hudOn(false); audio.stopMusic(); scenery(0);
   screen(`<section class="panel"><h2>어떤 퀴즈를 풀까요?</h2><p>문제가 나오면 정답이 적힌 문 쪽으로 한 걸음 옮기세요.</p>
-    ${seg('seats', '몇 명이 하나요?', [['1', '혼자'], ['2', '둘이 대결']], String(quizSeats), (v) => { quizSeats = v === '2' ? 2 : 1; })}
+    ${seats()}
     ${voice.ready() ? seg('say', '영어 낱말 읽어 주기', [['1', '켜기'], ['0', '끄기']], voice.enabled() ? '1' : '0', (v) => voice.setEnabled(v === '1')) : '<p class="hint">이 컴퓨터에는 영어 음성이 없어서 낱말을 읽어 드리지 못해요.</p>'}
     <div class="moves picks">${SUBJECT_IDS.map((s) => `<button class="move" data-quiz="${s}"><em>${SUBJECTS[s].art}</em>${SUBJECTS[s].label}</button>`).join('')}</div>
     <h3>내가 만든 문제</h3>${packs.length ? `<ul class="packs">${packs.map((p, i) => `<li data-pack="${i}"><strong>${esc(p.title)}</strong><span>${p.items.length}문제</span><button class="btn main" data-do="play">하기</button><button class="btn" data-do="link">링크 나누기</button><button class="btn" data-do="edit">고치기</button><button class="btn" data-do="del">지우기</button></li>`).join('')}</ul>` : '<p>어떤 과목이든 문제와 답을 직접 넣어 퀴즈로 만들 수 있어요.</p>'}
@@ -247,7 +293,7 @@ function pickQuiz() {
   })));
   $('#home').onclick = () => { cam.stop(); title(); };
 }
-function startQuiz() { if (set && players.length === quizSeats) quizIntro(); else void setup(quizSeats); }
+function startQuiz() { const n = quizWay === '1' ? 1 : 2; team = quizWay === 'team'; if (set && players.length === n) quizIntro(); else void setup(n); }
 function playPack(p: Pack) { quiz = 'mine'; pack = p; startQuiz(); }
 function savePacks() { try { store.set(PACKS, JSON.stringify(packs)); return true; } catch (e) { console.warn('문제를 저장하지 못했어요.', e); return false; } }
 
@@ -297,7 +343,7 @@ function openLink(): boolean {
   history.replaceState(null, '', hash); // 새로 고쳐도 같은 문제가 열리게 둡니다.
   const code = encodePack(p), have = () => packs.some((v) => encodePack(v) === code);
   screen(`<section class="panel"><h2>${esc(p.title)}</h2><p>링크로 받은 퀴즈 ${p.items.length}문제입니다. 문제가 나오면 정답이 적힌 문 쪽으로 한 걸음 옮기세요.</p>
-    ${seg('seats', '몇 명이 하나요?', [['1', '혼자'], ['2', '둘이 대결']], String(quizSeats), (v) => { quizSeats = v === '2' ? 2 : 1; })}
+    ${seats()}
     <div class="row" style="margin-top:22px"><button class="btn main" id="go">시작하기</button><button class="btn" id="keep">내 문제로 저장</button><button class="btn" id="home">처음으로</button></div><p class="hint">다른 사람이 만든 문제라 틀린 내용이 있을 수 있어요.</p></section>`);
   const keep = $<HTMLButtonElement>('#keep'), kept = () => { keep.textContent = '저장했어요'; keep.disabled = true; }; if (have()) kept();
   keep.onclick = () => { if (packs.length >= LIMIT.packs) { keep.textContent = '저장할 자리가 없어요'; return; } packs.push(p); if (savePacks()) kept(); else { packs.pop(); keep.textContent = '저장하지 못했어요'; } };
@@ -305,7 +351,7 @@ function openLink(): boolean {
 }
 function quizIntro() {
   mode = 'intro'; hudOn(false); scenery(stage().theme); tempo = new Tempo();
-  screen(`<section class="panel"><h2>${esc(quizName())} 퀴즈</h2><p>정답이 왼쪽에 있으면 왼쪽으로, 오른쪽에 있으면 오른쪽으로 크게 한 걸음 옮기세요. 문을 지나면 가운데로 돌아와요. 제자리에서 뛰면 점수를 더 받아요.</p>${guides()}
+  screen(`<section class="panel"><h2>${esc(quizName())} 퀴즈</h2><p>정답이 왼쪽에 있으면 왼쪽으로, 오른쪽에 있으면 오른쪽으로 크게 한 걸음 옮기세요. 문을 지나면 가운데로 돌아와요. 제자리에서 뛰면 점수를 더 받아요.</p>${team ? '<p>두 사람이 맞힌 수를 더해 목표를 넘기면 성공이에요. 목표는 화면 위에 나와요.</p>' : ''}${guides()}
     <div class="row" style="margin-top:22px"><button class="btn main" data-go>출발</button><button class="btn" id="other">다른 퀴즈</button></div><p class="hint">${UP()} 잠깐 기다려도 출발합니다.</p></section>`, true, () => play(0));
   $('#other').onclick = pickQuiz;
 }
@@ -319,7 +365,11 @@ const review = (list: Obstacle[]) => (list.length ? `<h3>다시 볼 문제</h3><
 function quizResult() {
   const right = (p: Player) => p.tally.perfect + p.tally.good, p = players[0], all = p.obstacles.length, mine = quiz === 'mine'; let got: Badge[] = [];
   const buttons = `<div class="row"><button class="btn main" ${duo() ? 'id="more"' : 'data-go'}>${mine ? '' : '새 문제로 '}한 번 더</button><button class="btn" id="other">다른 퀴즈</button><button class="btn" id="home">처음으로</button></div>`;
-  if (duo()) {
+  if (team) {
+    const sum = together(), ok = sum >= goal; if (ok) cheer(null);
+    screen(`<section class="panel"><h2>${ok ? '목표 달성!' : `아쉬워요, ${goal - sum}문제만 더!`}</h2>${shared(sum, goal, '문제', (i) => right(players[i]))}${review(p.obstacles.filter((_, i) => players.some((q) => q.obstacles[i].verdict === 'miss')))}${buttons}</section>`);
+    $('#more').onclick = () => play(0);
+  } else if (duo()) {
     const r: Round = [players[0].tally.score, players[1].tally.score], w = winner(r); cheer(w);
     screen(`<section class="panel"><h2>${w === null ? '무승부!' : `${NAMES[w]} 승리!`}</h2>${versus(r, (i) => `${all}문제 중 ${right(players[i])}문제 정답`)}${review(p.obstacles.filter((o, i) => players.some((q) => q.obstacles[i].verdict === 'miss')))}${buttons}</section>`); // 기뻐서 만세를 불러도 넘어가지 않게 단추로만
     $('#more').onclick = () => play(0);
@@ -357,14 +407,14 @@ function drillResult() {
 /** 그만두기: 수업 중이면 순위판으로, 아니면 처음 화면으로 */
 function leave() { if (klass) classHome(); else { cam.stop(); title(); } }
 async function setup(n: 1 | 2) {
-  audio.unlock(); mode = 'setup'; set = false; seat(n); rounds = []; tempo = new Tempo(); fitFrom = 0; swapUntil = klass ? performance.now() + 4000 : 0;
+  audio.unlock(); mode = 'setup'; set = false; seat(n); rounds = []; goals = []; tempo = new Tempo(); fitFrom = 0; swapUntil = klass ? performance.now() + 4000 : 0;
   const spots = players.map((p) => `<div class="spot p${p.id}">${duo() ? `<strong>${NAMES[p.id]}</strong>` : ''}<div class="meter"><i></i></div><p></p><label class="how">움직임 방식 <select data-how="${p.id}">${STYLE_IDS.map((s) => `<option value="${s}" ${s === p.style ? 'selected' : ''}>${STYLES[s].label}</option>`).join('')}</select></label></div>`).join('');
   screen(`<section class="panel setup"><div class="cam"><canvas id="setcam" width="${duo() ? 1280 : 640}" height="${duo() ? 720 : 480}"></canvas></div><div>
     ${klass ? `<h2>${esc(whoName(who!))} 차례</h2><h3 id="step">준비 자세</h3>` : '<h2 id="step">준비 자세</h2>'}<p id="msg">카메라와 동작 인식을 준비하고 있어요.</p>${spots}
     <p id="far"></p>
     <div class="opt" id="devs" hidden><span>카메라 선택</span><select></select></div>
     <div class="row" style="margin-top:20px"><button class="btn" id="skip" hidden>건너뛰기</button>${klass ? '<button class="btn" id="absent">이번 차례 건너뛰기</button>' : ''}<button class="btn" id="back">${klass ? '순위판' : '처음으로'}</button></div>
-    <p class="hint">카메라 영상은 이 컴퓨터 안에서만 분석하고 저장하지 않습니다.</p></div></section>`);
+    <p class="hint">카메라 영상은 이 컴퓨터 안에서만 분석하고 저장하지 않습니다.${solo() && !klass ? ` 점수와 배지는 “${esc(solo()!.name)}” 이름으로 쌓여요.` : ''}</p></div></section>`);
   const far = () => { const sit = players.filter((p) => p.style === 'chair').length, chair = '의자에 앉으면 머리부터 허리까지, 그리고 위와 옆으로 뻗은 두 팔이 보여야 해요. 바퀴 달린 의자는 움직이지 않게 고정해 주세요.'; $('#far').textContent = duo() ? `한 칸에 한 명씩 들어가 주세요. 머리부터 발끝까지 보이도록 3m쯤 떨어지고, 팔을 벌려도 닿지 않게 해 주세요.${sit ? ` ${chair}` : ''}` : sit ? chair : '머리부터 발끝까지 보이도록 2~3m 떨어져 주세요. 무릎까지만 보여도 할 수 있어요.'; };
   far(); document.querySelectorAll<HTMLSelectElement>('[data-how]').forEach((s) => (s.onchange = () => { const i = Number(s.dataset.how), v = s.value as Style; setStyle(i, v); players[i].style = v; fitFrom = 0; $('#skip').hidden = true; $('#far').hidden = false; $('#step').textContent = '준비 자세'; far(); }));
   $('#back').onclick = leave; if (klass) $('#absent').onclick = skipTurn; $('#skip').onclick = () => players.forEach((p) => p.tracker.fitSquat(true));
@@ -415,7 +465,7 @@ function intro(i: number) {
   const name: Record<Action, string> = { run: '제자리 뛰기', jump: '점프', duck: '앉기', left: '왼쪽으로', right: '오른쪽으로', pose: '모양 따라 하기', punch: '펀치', duckL: '앉아서 옆으로', duckR: '앉아서 옆으로', quiz: '정답 쪽으로', boss: '대장 로봇' };
   const st = players.every((p) => p.style === players[0].style) ? players[0].style : 'full', had = LEVELS.slice(0, i), tile = (svg: string, label: string, isNew: boolean) => `<div class="move ${isNew ? 'new' : ''}">${svg}${label}</div>`;
   const extra = (lv.chains ? tile(`<div class="two">${sign(st, 'jump')}${sign(st, 'duck')}</div>`, '두 개 연속', !had.some((l) => l.chains)) : '') + (lv.moving ? tile(icon('look'), '움직이는 벽', !had.some((l) => l.moving)) : '') + (lv.boss ? tile(icon('boss'), '마지막에 대장 로봇', false) : '');
-  screen(`<section class="panel"><h2>${i + 1}단계 ${lv.name}</h2>${st === 'full' ? `<p>${lv.sub}. 화살표 길에서는 제자리에서 힘껏 뛰어요.</p>` : ''}${guides()}
+  screen(`<section class="panel"><h2>${i + 1}단계 ${lv.name}</h2>${st === 'full' ? `<p>${lv.sub}. 화살표 길에서는 제자리에서 힘껏 뛰어요.</p>` : ''}${team ? '<p>두 사람의 점수를 더해 목표를 넘기면 성공이에요. 목표는 화면 위에 나와요.</p>' : ''}${guides()}
     <div class="moves">${acts.filter((a) => a !== 'duckL' && !(st === 'chair' && a === 'duckR')).map((a) => tile(sign(st, a), move(st, a, name[a]), fresh.has(a) && !before.has(a))).join('')}${extra}</div>
     <div class="row"><button class="btn main" data-go>출발</button><button class="btn" id="home">처음으로</button></div>
     <p class="hint">${UP()} 잠깐 기다려도 출발합니다.</p></section>`, true, () => play(i));
@@ -425,10 +475,16 @@ function intro(i: number) {
 function play(i: number) {
   level = i; const lv = stage(); const seed = (Math.random() * 1e9) | 0, few = klass ? SIZE[klass.activity.size].quiz : undefined; course = quiz === 'mine' ? layQuiz(packQuestions(pack!, seed, few), lv, pace) : quiz ? buildQuiz(quiz, pace, seed, few) : buildCourse(lv, pace, seed, nextPose); scenery(lv.theme);
   players.forEach((p) => { p.begin(course.obstacles, course.speed); p.onVerdict = (v) => { if (adaptive()) { tempo.note(v); drawStage(); } }; });
+  goal = !team ? 0 : quiz ? teamQuizGoal(course.obstacles.length) : teamGoal(course.obstacles); reached = false;
   tempo.next(); speed = course.speed * (adaptive() ? tempo.at(players[0].upcoming) : 1);
   screen(''); hudOn(true); drawStage(); countdown(() => audio.startMusic(lv.theme));
 }
 function drawStage() { $('#stage').innerHTML = klass ? esc(whoName(who!)) : quiz ? `${esc(quizName())} 퀴즈` : `${drill ? `${drillName(players[0].style, drill, DRILLS[drill].label)} 연습` : `${level + 1}단계`}${adaptive() ? `<small>빠르기 ${Math.round(tempo.rate * 100)}%</small>` : ''}`; }
+/** 협동 점수판: 두 사람이 모은 것과 목표 */
+function drawTeam() {
+  const n = together(), e = $('#teambar'), text = `함께 ${n.toLocaleString()} / 목표 ${goal.toLocaleString()}${quiz ? '문제' : ''}`; if (e.textContent !== text) { e.textContent = text; e.style.setProperty('--at', `${Math.min(1, n / goal) * 100}%`); }
+  if (n >= goal && !reached) { reached = true; e.classList.add('done'); audio.sfx.clear(); cheer(null); }
+}
 function countdown(then?: () => void) {
   mode = 'count'; let n = 3; clearInterval(countTimer);
   const tick = () => { if (n > 0) { $('#count').textContent = String(n--); audio.sfx.count(false); } else { clearInterval(countTimer); $('#count').textContent = ''; audio.sfx.count(true); mode = 'play'; players.forEach((p) => (p.lostSince = 0)); then?.(); } };
@@ -448,7 +504,8 @@ function finishLevel() {
   if (quiz) return quizResult();
   if (drill) return drillResult();
   rounds.push([players[0].tally.score, players[1]?.tally.score ?? 0]);
-  const last = level === LEVELS.length - 1, go = () => (last ? finale() : intro(level + 1));
+  const last = level === LEVELS.length - 1; if (team) return teamResult(last);
+  const go = () => (last ? finale() : intro(level + 1));
   if (duo()) roundResult(last, go); else soloResult(last, go);
   $('#again').onclick = () => { rounds.pop(); play(level); };
 }
@@ -457,10 +514,27 @@ function soloResult(last: boolean, go: () => void) {
   addMoves(records, s); if (p.obstacles.at(-1)!.kind === 'boss' && p.obstacles.at(-1)!.verdict === 'perfect') records.bosses++;
   const best = addStage(records, level, t) && had > 0, got = award(records, today(), { stage: t }); saveRecords();
   for (let k = 0; k < 3; k++) p.celebrate();
-  screen(`<section class="panel"><h2>${level + 1}단계 완주!</h2><div class="stars" aria-label="별 ${n}개">${'<b>★</b>'.repeat(n)}${'★'.repeat(3 - n)}</div>
+  screen(`<section class="panel"><h2>${solo() ? `${esc(solo()!.name)}, ` : ''}${level + 1}단계 완주!</h2><div class="stars" aria-label="별 ${n}개">${'<b>★</b>'.repeat(n)}${'★'.repeat(3 - n)}</div>
     <div class="stats"><div>${best ? '최고 점수!' : '점수'}<strong>${t.score.toLocaleString()}</strong></div><div>완벽<strong>${t.perfect}</strong></div><div>좋아요<strong>${t.good}</strong></div><div>아쉬움<strong>${t.miss}</strong></div><div>최고 콤보<strong>${t.best}</strong></div>
     ${moved(p).join('')}</div>${advice(p)}${freshBadges(got)}
     <div class="row"><button class="btn main" data-go>${last ? '최종 결과 보기' : '다음 단계'}</button><button class="btn" id="again">다시 하기</button></div><p class="hint">양손을 번쩍 들어도 넘어갑니다. 숨을 고르고 천천히 하세요.</p></section>`, true, go);
+}
+/** 협동 결과: 모은 점수와 목표, 두 사람이 보탠 만큼 */
+const shared = (sum: number, goal: number, unit: string, part: (i: 0 | 1) => number) => `<div class="shared"><strong>${sum.toLocaleString()}${unit}</strong><span>목표 ${goal.toLocaleString()}${unit}</span><div class="both">${([0, 1] as const).map((i) => `<i class="p${i}" style="flex:${part(i)}"></i>`).join('')}<i style="flex:${Math.max(0, goal - sum)}"></i></div><div class="parts"><span class="p0">${NAMES[0]} ${part(0).toLocaleString()}${unit}</span><span class="p1">${NAMES[1]} ${part(1).toLocaleString()}${unit}</span></div></div>`;
+function teamResult(last: boolean) {
+  goals.push(goal); const r = rounds.at(-1)!, sum = r[0] + r[1], ok = sum >= goal, go = () => (last ? finale() : intro(level + 1)), again = () => { rounds.pop(); goals.pop(); play(level); }; if (ok) cheer(null);
+  const next = last ? '최종 결과 보기' : '다음 단계';
+  screen(`<section class="panel"><h2>${ok ? `${level + 1}단계 목표 달성!` : `아쉬워요, ${(goal - sum).toLocaleString()}점만 더!`}</h2>${shared(sum, goal, '점', (i) => r[i])}
+    ${ok ? '<p>둘이 힘을 합쳐 해냈어요.</p>' : players.map((p) => { const a = advice(p); return a && a.replace('<p>', `<p>${NAMES[p.id]}: `); }).join('')}
+    <div class="row" style="margin-top:22px"><button class="btn main" data-go>${ok ? next : '다시 도전하기'}</button><button class="btn" id="else">${ok ? '이 단계 다시 하기' : next}</button></div><p class="hint">두 사람 모두 양손을 번쩍 들면 ${ok ? '넘어갑니다' : '다시 도전합니다'}. 숨을 고르고 천천히 하세요.</p></section>`, true, ok ? go : again);
+  $('#else').onclick = ok ? again : go;
+}
+function teamFinale() {
+  const sum = totals(rounds), done = rounds.filter((r, i) => r[0] + r[1] >= goals[i]).length, all = done === rounds.length, got = award(records, today(), { team: all }); saveRecords(); if (all) { cheer(null); audio.sfx.clear(); }
+  screen(`<section class="panel"><h2>${all ? '모든 목표를 이뤘어요!' : `목표 ${rounds.length}개 중 ${done}개 달성`}</h2>${shared(sum[0] + sum[1], goals.reduce((a, b) => a + b, 0), '점', (i) => sum[i])}
+    <table class="rounds"><tr><th>단계</th><th>함께 모은 점수</th><th>목표</th><th>결과</th></tr>${rounds.map((r, i) => `<tr><th>${from + i + 1}단계 ${LEVELS[from + i].name}</th><td>${(r[0] + r[1]).toLocaleString()}</td><td>${goals[i].toLocaleString()}</td><td>${r[0] + r[1] >= goals[i] ? '달성' : '다음에 다시'}</td></tr>`).join('')}</table>${freshBadges(got)}
+    <div class="row"><button class="btn main" id="rematch">처음부터 다시 하기</button><button class="btn" id="home">처음으로</button></div></section>`);
+  $('#rematch').onclick = () => { rounds = []; goals = []; intro(from); }; $('#home').onclick = () => { cam.stop(); title(); };
 }
 const cheer = (w: Winner) => { for (let k = 0; k < 3; k++) players.forEach((p) => { if (w === null || w === p.id) p.celebrate(); }); };
 const versus = (score: Round, note: (i: 0 | 1) => string) => { const w = winner(score), side = (i: 0 | 1) => `<div class="p${i} ${w === i ? 'win' : ''}"><span>${NAMES[i]}</span><strong>${score[i].toLocaleString()}</strong><small>${note(i)}</small></div>`; return `<div class="versus">${side(0)}<b>대</b>${side(1)}</div>`; };
@@ -472,8 +546,8 @@ function roundResult(last: boolean, go: () => void) {
     <div class="row" style="margin-top:22px"><button class="btn main" data-go>${last ? '최종 승부 보기' : '다음 단계'}</button><button class="btn" id="again">이 단계 다시 하기</button></div><p class="hint">두 사람 모두 양손을 번쩍 들어도 넘어갑니다.</p></section>`, true, go);
 }
 function finale() {
-  mode = 'final'; if (duo()) return duoFinale();
-  const total = totals(rounds)[0], best = Math.max(total, Number(store.get('best', '0'))), fresh = total >= best && total > 0; store.set('best', String(best));
+  mode = 'final'; if (team) return teamFinale(); if (duo()) return duoFinale();
+  const total = totals(rounds)[0], best = Math.max(total, bestOf()), fresh = total >= best && total > 0; setBest(best);
   screen(`<section class="panel"><h2>${fresh ? '최고 기록이에요!' : from ? '끝까지 완주했어요!' : '모든 단계를 완주했어요!'}</h2><div class="stats"><div>이번 점수<strong>${total.toLocaleString()}</strong></div><div>최고 점수<strong>${best.toLocaleString()}</strong></div></div><p>가볍게 걸으면서 숨을 고르고, 다리와 어깨를 쭉 늘려 주세요.</p><div class="row" style="margin-top:22px"><button class="btn main" data-go>처음으로</button></div></section>`, true, () => { cam.stop(); title(); });
 }
 function duoFinale() {
@@ -487,7 +561,7 @@ function duoFinale() {
   $('#home').onclick = () => { cam.stop(); title(); };
 }
 
-function hudOn(on: boolean) { $('#hud').hidden = !on; document.body.classList.toggle('quizzing', on && !!quiz); document.body.classList.toggle('named', on && !!(quiz || klass)); players.forEach((p) => p.hud(on)); tools(); }
+function hudOn(on: boolean) { $('#hud').hidden = !on; $('#teambar').hidden = !on || !team; $('#teambar').classList.remove('done'); document.body.classList.toggle('teaming', on && team); document.body.classList.toggle('quizzing', on && !!quiz); document.body.classList.toggle('named', on && !!(quiz || klass)); players.forEach((p) => p.hud(on)); tools(); }
 function tools() {
   const t = $('#tools'), on = !$('#hud').hidden; t.innerHTML = '';
   if (!on) return;
@@ -547,6 +621,7 @@ function frame(now: number) {
       if (p.eye.landmarks) p.lostSince = 0; else { p.lostSince ||= now; if (now - p.lostSince > 1800) pause(duo() ? `${NAMES[p.id]}가 안 보여요` : '화면 안으로 들어와 주세요'); }
       p.step(now, dist, speed);
     }
+    if (team) drawTeam();
     const done = Math.min(1, dist / course.length) * 100; $('#fill').style.width = `${done}%`; $('#runner').style.left = `${done}%`;
     if (mode === 'play' && dist >= course.length) finishLevel();
   }
@@ -554,7 +629,7 @@ function frame(now: number) {
 }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
-if (import.meta.env.DEV) Object.assign(window, { __game: { audio, cam, get players() { return players; }, get mode() { return mode; }, get dist() { return dist; }, set dist(v) { dist = v; }, get course() { return course; }, get rounds() { return rounds; }, get tempo() { return tempo; }, get speed() { return speed; }, intro, play, title, setView, finishLevel } });
+if (import.meta.env.DEV) Object.assign(window, { __game: { audio, cam, get players() { return players; }, get mode() { return mode; }, get dist() { return dist; }, set dist(v) { dist = v; }, get course() { return course; }, get rounds() { return rounds; }, get goal() { return goal; }, get tempo() { return tempo; }, get speed() { return speed; }, intro, play, title, setView, finishLevel } });
 
 (async () => {
   try {

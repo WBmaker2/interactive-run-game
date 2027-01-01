@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ACTION, adapt, BOSS, DRILLS, LEVELS, Tempo, TEMPO, settled, SETTLE, sway, applyVerdict, buildCourse, judge, newTally, poseDeck, SPRINT, stars, TILE, totals, why, winner, wins, type Obstacle } from '../src/course';
+import { ACTION, adapt, BOSS, DRILLS, LEVELS, Tempo, TEMPO, settled, SETTLE, sway, applyVerdict, buildCourse, judge, newTally, poseDeck, SPRINT, stars, teamGoal, teamQuizGoal, TILE, totals, why, winner, wins, type Obstacle } from '../src/course';
 import { POSE_NAMES, POSES, zeroPoses, type PoseDef, type Sample } from '../src/motion';
 const zero = zeroPoses();
 const hist = (f: (t: number) => Partial<Sample>): Sample[] => Array.from({ length: 60 }, (_, i) => { const t = 4000 + i * 33; return { t, airborne: false, duck: false, low: false, lane: 0 as const, offset: 0, poses: zero, ...f(t) }; });
@@ -169,5 +169,13 @@ describe('움직임 방식', () => {
       expect(adapt(o, 'full')).toEqual(o);
     }));
     const run = adapt({ id: 0, kind: 'sprint', d: 0, count: 3 }, 'quiet'); expect(judge(run, 5000, 5000, [], NONE)).toBe('good'); expect(judge({ ...run, count: 6 }, 5000, 4000, [], NONE)).toBe('perfect');
+  });
+});
+describe('둘이 협동', () => {
+  const run = (list: Obstacle[], hit: (i: number) => boolean) => { const t = newTally(); list.forEach((o, i) => applyVerdict(t, hit(i) ? 'perfect' : 'miss', 0, o.kind === 'boss' ? BOSS.weight : 1)); return t.score; };
+  it('목표는 가만히 있으면 못 이루고, 한 사람이 서툴러도 짝이 잘하면 이룬다', () => {
+    LEVELS.forEach((lv) => { for (let seed = 0; seed < 10; seed++) { const list = buildCourse(lv, 'normal', seed).obstacles, g = teamGoal(list), all = run(list, () => true), half = run(list, (i) => i % 2 === 0);
+      expect(g % 100).toBe(0); expect(all * 2).toBeGreaterThan(g * 1.4); expect(all + half).toBeGreaterThan(g); expect(half * 2).toBeLessThan(g * 1.05); expect(g).toBeGreaterThan(0); } });
+    expect(teamQuizGoal(10)).toBe(14); expect(teamQuizGoal(2)).toBe(3);
   });
 });
