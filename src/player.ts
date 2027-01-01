@@ -2,13 +2,13 @@
 import type * as THREE from 'three';
 import { Avatar } from './avatar';
 import * as audio from './audio';
-import { ACTION, SPRINT, applyVerdict, settled, judge, newTally, type Action, type Obstacle, type Verdict } from './course';
+import { ACTION, BOSS, SPRINT, applyVerdict, settled, judge, newTally, type Action, type Obstacle, type Verdict } from './course';
 import { flipArms, MotionTracker, POSES, T, type PoseDef, type PoseName } from './motion';
 import { solution } from './quiz';
 import { PoseEye, type Camera } from './pose';
 import { drawPoseFigure, World, type Kit, type ViewMode } from './world';
 
-const LABEL: Record<Action, [string, string]> = { jump: ['점프!', '#2f6bff'], duck: ['앉아!', '#a63df5'], left: ['왼쪽!', '#e0357f'], right: ['오른쪽!', '#0f9d6b'], pose: ['포즈!', '#e58a00'], punch: ['펀치!', '#ff5a3c'], run: ['뛰어!', '#d9480f'], duckL: ['앉아서 왼쪽!', '#a63df5'], duckR: ['앉아서 오른쪽!', '#a63df5'], quiz: ['정답 쪽으로!', '#1c2250'] };
+const LABEL: Record<Action, [string, string]> = { jump: ['점프!', '#2f6bff'], duck: ['앉아!', '#a63df5'], left: ['왼쪽!', '#e0357f'], right: ['오른쪽!', '#0f9d6b'], pose: ['포즈!', '#e58a00'], punch: ['펀치!', '#ff5a3c'], run: ['뛰어!', '#d9480f'], duckL: ['앉아서 왼쪽!', '#a63df5'], duckR: ['앉아서 오른쪽!', '#a63df5'], quiz: ['정답 쪽으로!', '#1c2250'], boss: ['연속 펀치!', '#c92a2a'] };
 export const NAMES = ['왼쪽 선수', '오른쪽 선수'];
 
 export function icon(a: Action | 'look', color = '#1c2250', pose: PoseName = 'Y', flip = false) {
@@ -18,6 +18,7 @@ export function icon(a: Action | 'look', color = '#1c2250', pose: PoseName = 'Y'
     duckL: 'M64 52V70M64 70L46 68L50 90M64 70L84 68L80 90M64 56L50 64M64 56L78 64M40 26H12M24 12L10 26L24 40', duckR: 'M36 52V70M36 70L54 68L50 90M36 70L16 68L20 90M36 56L50 64M36 56L22 64M60 26H88M76 12L90 26L76 40',
     look: 'M8 50C26 22 74 22 92 50C74 78 26 78 8 50Z', punch: 'M40 36L36 60M36 60L48 74L46 90M36 60L26 74L16 88M40 40L76 38M40 41L52 54L58 46',
   };
+  if (a === 'boss') a = 'punch';
   if (a === 'pose') {
     const d: PoseDef = POSES[pose], [ru, rf, lu, lf] = flip ? flipArms(d.arms) : d.arms, k0 = flip ? -1 : 1;
     const legs = d.legs === 'wide' ? 'M50 60L26 88M50 60L74 88' : d.legs === 'up' ? `M50 60V90M50 60L${50 + k0 * 20} 62L${50 + k0 * 14} 78` : 'M50 60L38 88M50 60L62 88'; const arm = (k: number, u: number, f: number) => { const x = 50 + k * (6 + Math.cos(u / 57.3) * 16), y = 38 - Math.sin(u / 57.3) * 16; return `M${50 + k * 4} 38L${x} ${y}L${x + k * Math.cos(f / 57.3) * 16} ${y - Math.sin(f / 57.3) * 16}`; };
@@ -39,7 +40,7 @@ export class Player {
   get moved() { const s = this.tracker.state, a = this.start; return { jumps: s.jumps - a.jumps, squats: s.squats - a.squats, steps: s.steps - a.steps, punches: s.punches - a.punches }; }
   px = 0; /** 판정이 날 때마다 부릅니다(자동 난이도) */ onVerdict: ((v: Verdict) => void) | null = null;
   /** 코스의 원래 속도. 움직이는 벽이 멈추는 자리는 이 속도로 정합니다. */ private base = 8;
-  private pending: { ob: Obstacle; tc: number }[] = []; private nextOb = 0; private cueFor = -1; private lastSteps = 0; private jumpT = -1; private jumpSeen = -1e9;
+  private pending: { ob: Obstacle; tc: number }[] = []; private nextOb = 0; private cueFor = -1; private lastSteps = 0; private lastPunches = 0; private jumpT = -1; private jumpSeen = -1e9;
 
   constructor(readonly id: number, private cam: Camera, renderer: THREE.WebGLRenderer, kit: Kit) {
     this.eye = new PoseEye(cam); this.world = new World(renderer, kit);
@@ -54,7 +55,7 @@ export class Player {
   /** 새 단계 시작. 대결에서도 두 선수가 똑같은 장애물을 만나도록 같은 코스를 받아 복사해 씁니다. */
   begin(obs: Obstacle[], speed: number) {
     this.obstacles = obs.map((o) => ({ ...o })); this.tally = newTally(); this.pending = []; this.nextOb = 0; this.cueFor = -1; this.lostSince = 0; this.base = speed;
-    const s = this.tracker.state; this.lastSteps = s.steps; this.start = { jumps: s.jumps, squats: s.squats, steps: s.steps, punches: s.punches };
+    const s = this.tracker.state; this.lastSteps = s.steps; this.lastPunches = s.punches; this.start = { jumps: s.jumps, squats: s.squats, steps: s.steps, punches: s.punches };
     this.world.setCourse(this.obstacles, speed); this.drawScore();
   }
   private drawScore() { this.$('.score strong').textContent = this.tally.score.toLocaleString(); this.$('.combo').textContent = this.tally.combo > 1 ? `${this.tally.combo} 콤보` : ''; }
@@ -68,6 +69,8 @@ export class Player {
     const obs = this.obstacles, st = this.tracker.state, stepped = st.steps - this.lastSteps; this.lastSteps = st.steps;
     const zone = obs.find((o) => o.kind === 'sprint' && !o.verdict && dist >= o.start! && dist <= o.d);
     if (zone && stepped > 0) { zone.count = Math.min(SPRINT.perfect, zone.count! + stepped); audio.sfx.step(zone.count); }
+    const hits = st.punches - this.lastPunches, boss = obs.find((o) => o.kind === 'boss' && !o.verdict && dist >= o.start! && dist <= o.d); this.lastPunches = st.punches;
+    if (boss && hits > 0) { boss.count = Math.min(boss.hp!, boss.count! + hits); this.world.hit(boss); audio.sfx.punch(); }
     while (this.nextOb < obs.length && (obs[this.nextOb].start ?? obs[this.nextOb].d) - dist < sp * 1.0) { const ob = obs[this.nextOb++]; this.pending.push({ ob, tc: now + ((ob.d - dist) / sp) * 1000 }); }
     for (const p of this.pending) {
       p.tc = p.ob.d > dist ? now + ((p.ob.d - dist) / sp) * 1000 : p.tc; // 프레임이 밀려도 통과 시각을 정확히
@@ -86,17 +89,18 @@ export class Player {
       const wait = !settled(up, dist, this.base), key = up.id + (wait ? 0.5 : 0);
       if (this.cueFor !== key) {
         this.cueFor = key; const a = ACTION[up.kind], [t, c] = wait ? ['잘 봐!', '#3b4270'] : LABEL[a], then = up.chain === 1 ? ACTION[obs[up.id + 1].kind] : null;
-        cue.innerHTML = icon(wait ? 'look' : a, '#fff', up.pose, up.flip) + (up.pose ? POSES[up.pose].label : a === 'run' ? `${t}<div class="dots">${'<i></i>'.repeat(SPRINT.perfect)}</div>` : t) + (then ? `<div class="then">${icon(then, '#1c2250')}<span>그다음<br>${LABEL[then][0]}</span></div>` : ''); cue.style.background = c; cue.className = 'cue on';
+        cue.innerHTML = icon(wait ? 'look' : a, '#fff', up.pose, up.flip) + (up.pose ? POSES[up.pose].label : a === 'run' || a === 'boss' ? `${t}<div class="dots">${'<i></i>'.repeat(up.hp ?? SPRINT.perfect)}</div>` : t) + (then ? `<div class="then">${icon(then, '#1c2250')}<span>그다음<br>${LABEL[then][0]}</span></div>` : ''); cue.style.background = c; cue.className = `cue on${a === 'boss' ? ' boss' : ''}`;
         if (!this.id) audio.sfx.cue();
       }
-      if (up.kind === 'sprint') cue.querySelectorAll('.dots i').forEach((d, i) => d.classList.toggle('on', i < up.count!));
+      if (up.count !== undefined) cue.querySelectorAll('.dots i').forEach((d, i) => d.classList.toggle('on', i < up.count!));
     } else if (cue.className !== 'cue') cue.className = 'cue';
     this.$('.run b').style.width = `${st.run * 100}%`;
   }
   private settle(ob: Obstacle, v: Verdict) {
-    const gain = applyVerdict(this.tally, v, this.tracker.state.run); this.drawScore(); this.world.resolve(ob, v); this.onVerdict?.(v);
-    if (v === 'miss') { audio.sfx.miss(); const h = this.tracker.history, half = ACTION[ob.kind].startsWith('duck') && !h.some((s) => s.low && s.t > h.at(-1)!.t - 420); this.pop(ob.quiz ? `정답은 ${solution(ob.quiz)}` : half ? '더 낮게!' : '아쉬워요', '#ffffff'); return; }
+    const gain = applyVerdict(this.tally, v, this.tracker.state.run, ob.kind === 'boss' ? BOSS.weight : 1); this.drawScore(); this.world.resolve(ob, v); this.onVerdict?.(v);
+    if (v === 'miss') { audio.sfx.miss(); const h = this.tracker.history, half = ACTION[ob.kind].startsWith('duck') && !h.some((s) => s.low && s.t > h.at(-1)!.t - 420); this.pop(ob.quiz ? `정답은 ${solution(ob.quiz)}` : half ? '더 낮게!' : ob.kind === 'boss' ? '대장이 버텼어요' : '아쉬워요', '#ffffff'); return; }
     if (ob.kind === 'bot') audio.sfx.punch();
+    if (ob.kind === 'boss') { audio.sfx[v === 'perfect' ? 'boom' : 'good'](); this.pop(`${v === 'perfect' ? '쓰러뜨렸다!' : '도망갔다!'} +${gain}`, v === 'perfect' ? '#ffd23f' : '#7df5df'); if (v === 'perfect') this.celebrate(60); return; }
     if (v === 'perfect') { audio.sfx.perfect(this.tally.combo); this.pop(`${ob.quiz ? '정답!' : '완벽!'} +${gain}`, '#ffd23f'); this.world.burst(this.world.player.position.clone().setY(1.6), 16); }
     else { audio.sfx.good(); this.pop(`${ob.quiz ? '정답!' : '좋아요'} +${gain}`, '#7df5df'); }
   }

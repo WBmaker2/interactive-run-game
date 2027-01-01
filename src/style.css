@@ -177,3 +177,5 @@ details { margin: 16px 0; font-size: 18px; } summary { cursor: pointer; font-siz
 .quizzing #stage { max-width: calc(21vw - 34px); word-break: keep-all; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: -4px; padding: 4px; }
 .quizzing.duo #stage { max-width: calc(32vw - 34px); }
 @media (max-width: 760px) { .quizzing #stage, .quizzing.duo #stage { max-width: 62vw; } }
+/* 대장 로봇 얼굴을 가리지 않게 안내를 옆으로 비킵니다. */
+body:not(.duo) .cue.boss { left: 27%; }

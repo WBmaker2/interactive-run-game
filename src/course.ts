@@ -2,23 +2,25 @@
 import type { Question } from './quiz';
 import { POSE_NAMES, type PoseName, type Sample } from './motion';
 
-export type Action = 'jump' | 'duck' | 'left' | 'right' | 'pose' | 'punch' | 'run' | 'duckL' | 'duckR' | 'quiz';
-export type Kind = 'hurdle' | 'spikes' | 'gap' | 'blockL' | 'blockR' | 'face' | 'laser' | 'pose' | 'bot' | 'sprint' | 'lowL' | 'lowR' | 'quiz';
+export type Action = 'jump' | 'duck' | 'left' | 'right' | 'pose' | 'punch' | 'run' | 'duckL' | 'duckR' | 'quiz' | 'boss';
+export type Kind = 'hurdle' | 'spikes' | 'gap' | 'blockL' | 'blockR' | 'face' | 'laser' | 'pose' | 'bot' | 'sprint' | 'lowL' | 'lowR' | 'quiz' | 'boss';
 export type Verdict = 'perfect' | 'good' | 'miss';
-export interface Obstacle { id: number; kind: Kind; d: number; pose?: PoseName; /** 포즈 좌우 뒤집기 */ flip?: boolean; /** 뛰기 구간의 시작 위치와 구간 안에서 뛴 걸음 수 */ start?: number; count?: number; /** 좌우로 움직이다가 가까이 와서 멈추는 벽 */ move?: boolean; /** 연속 장애물의 첫 번째 / 두 번째 */ chain?: 1 | 2; /** 정답 문의 문제 */ quiz?: Question; verdict?: Verdict }
+export interface Obstacle { id: number; kind: Kind; d: number; pose?: PoseName; /** 포즈 좌우 뒤집기 */ flip?: boolean; /** 뛰기·대장 구간의 시작 위치와 구간 안에서 뛴 걸음(때린 펀치) 수 */ start?: number; count?: number; /** 대장 로봇을 쓰러뜨리는 데 필요한 펀치 수 */ hp?: number; /** 좌우로 움직이다가 가까이 와서 멈추는 벽 */ move?: boolean; /** 연속 장애물의 첫 번째 / 두 번째 */ chain?: 1 | 2; /** 정답 문의 문제 */ quiz?: Question; verdict?: Verdict }
 /** lowL·lowR 은 막힌 쪽 이름입니다. lowL 은 왼쪽이 막혀 오른쪽 아래 구멍으로 지나갑니다. */
 export const ACTION: Record<Kind, Action> = {
-  hurdle: 'jump', spikes: 'jump', gap: 'jump', blockL: 'right', blockR: 'left', face: 'duck', laser: 'duck', pose: 'pose', bot: 'punch', sprint: 'run', lowL: 'duckR', lowR: 'duckL', quiz: 'quiz',
+  hurdle: 'jump', spikes: 'jump', gap: 'jump', blockL: 'right', blockR: 'left', face: 'duck', laser: 'duck', pose: 'pose', bot: 'punch', sprint: 'run', lowL: 'duckR', lowR: 'duckL', quiz: 'quiz', boss: 'boss',
 };
 /** 뛰기 미션: 정해진 시간 동안 제자리에서 뛴 걸음 수로 판정 */
 export const SPRINT = { seconds: 4.5, perfect: 8, good: 4 };
-export interface Level { name: string; sub: string; kinds: Kind[]; fresh: Kind[]; /** 뛰기 미션이 나오는 순서 */ sprints: number[]; /** 연속 장애물이 시작되는 순서 */ chains?: number[]; /** 옆으로 피하는 벽이 움직이는 비율 */ moving?: number; count: number; speed: number; every: number; theme: number }
+/** 단계 끝의 대장 로봇: 4초 안에 hp 번 때리면 쓰러지고, 절반만 때려도 도망갑니다. 점수는 보통 장애물의 세 배 */
+export const BOSS = { seconds: 4, ready: 1.2, weight: 3 };
+export interface Level { name: string; sub: string; kinds: Kind[]; fresh: Kind[]; /** 뛰기 미션이 나오는 순서 */ sprints: number[]; /** 연속 장애물이 시작되는 순서 */ chains?: number[]; /** 옆으로 피하는 벽이 움직이는 비율 */ moving?: number; /** 마지막에 나오는 대장 로봇의 hp */ boss?: number; count: number; speed: number; every: number; theme: number }
 export const LEVELS: Level[] = [
-  { name: '하늘 산책길', sub: '점프하고 옆으로 피해요', kinds: ['hurdle', 'hurdle', 'blockL', 'blockR'], fresh: ['hurdle', 'blockL', 'blockR'], sprints: [5], count: 14, speed: 8, every: 3.0, theme: 0 },
-  { name: '와구와구 문', sub: '이빨 문이 나오면 앉아요', kinds: ['hurdle', 'spikes', 'blockL', 'blockR', 'face', 'face'], fresh: ['face', 'spikes'], sprints: [8], count: 17, speed: 8.8, every: 2.8, theme: 1 },
-  { name: '포즈 벽 광장', sub: '벽에 뚫린 모양을 만들고, 두 개가 이어지는 장애물도 넘어요', kinds: ['hurdle', 'gap', 'blockL', 'blockR', 'face', 'face', 'pose'], fresh: ['pose', 'gap', 'pose', 'hurdle', 'pose'], sprints: [10], chains: [5, 13, 17], count: 20, speed: 9.4, every: 2.7, theme: 2 },
-  { name: '로봇 복싱장', sub: '로봇에 펀치! 구멍 난 벽은 앉은 채로 옆으로 지나가요', kinds: ['hurdle', 'spikes', 'gap', 'blockL', 'blockR', 'face', 'bot', 'pose', 'lowL', 'lowR'], fresh: ['bot', 'lowL', 'bot', 'lowR'], sprints: [11], chains: [7, 14, 20], count: 23, speed: 10, every: 2.4, theme: 3 },
-  { name: '우주 레이저', sub: '배운 동작이 모두 나오고, 벽이 움직여요', kinds: ['hurdle', 'spikes', 'gap', 'blockL', 'blockR', 'laser', 'laser', 'bot', 'pose', 'lowL', 'lowR'], fresh: ['laser', 'blockL'], sprints: [7, 18], chains: [4, 11, 15, 23], moving: 0.6, count: 28, speed: 11, every: 2.2, theme: 4 },
+  { name: '하늘 산책길', sub: '점프하고 옆으로 피해요', kinds: ['hurdle', 'hurdle', 'blockL', 'blockR'], fresh: ['hurdle', 'blockL', 'blockR'], sprints: [5], boss: 4, count: 14, speed: 8, every: 3.0, theme: 0 },
+  { name: '와구와구 문', sub: '이빨 문이 나오면 앉아요', kinds: ['hurdle', 'spikes', 'blockL', 'blockR', 'face', 'face'], fresh: ['face', 'spikes'], sprints: [8], boss: 5, count: 17, speed: 8.8, every: 2.8, theme: 1 },
+  { name: '포즈 벽 광장', sub: '벽에 뚫린 모양을 만들고, 두 개가 이어지는 장애물도 넘어요', kinds: ['hurdle', 'gap', 'blockL', 'blockR', 'face', 'face', 'pose'], fresh: ['pose', 'gap', 'pose', 'hurdle', 'pose'], sprints: [10], chains: [5, 13, 17], boss: 5, count: 20, speed: 9.4, every: 2.7, theme: 2 },
+  { name: '로봇 복싱장', sub: '로봇에 펀치! 구멍 난 벽은 앉은 채로 옆으로 지나가요', kinds: ['hurdle', 'spikes', 'gap', 'blockL', 'blockR', 'face', 'bot', 'pose', 'lowL', 'lowR'], fresh: ['bot', 'lowL', 'bot', 'lowR'], sprints: [11], chains: [7, 14, 20], boss: 6, count: 23, speed: 10, every: 2.4, theme: 3 },
+  { name: '우주 레이저', sub: '배운 동작이 모두 나오고, 벽이 움직여요', kinds: ['hurdle', 'spikes', 'gap', 'blockL', 'blockR', 'laser', 'laser', 'bot', 'pose', 'lowL', 'lowR'], fresh: ['laser', 'blockL'], sprints: [7, 18], chains: [4, 11, 15, 23], moving: 0.6, boss: 7, count: 28, speed: 11, every: 2.2, theme: 4 },
 ];
 export type Pace = 'easy' | 'normal' | 'fast';
 export const PACE: Record<Pace, number> = { easy: 1.25, normal: 1, fast: 0.82 };
@@ -81,6 +83,10 @@ export function buildCourse(level: Level, pace: Pace, seed: number, nextPose?: (
     obstacles.push({ id: i, kind, d: at, ...(kind === 'pose' ? { pose: pick(), flip: r() < 0.5 } : {}), ...(kind === 'sprint' ? { start: d - speed * SPRINT.seconds, count: 0 } : {}), ...(move ? { move } : {}), ...(chain ? { chain } : {}) });
     d += chain === 1 ? speed * Math.max(1.05, CHAIN * PACE[pace]) : step * (0.92 + r() * 0.2);
   }
+  if (level.boss) { // 마지막 장애물을 지나 숨을 고를 틈을 둔 뒤에 나옵니다.
+    const start = d + speed * BOSS.ready * 0.5; d = start + speed * BOSS.seconds;
+    obstacles.push({ id: obstacles.length, kind: 'boss', d, start, count: 0, hp: level.boss }); d += speed * 1.6; // 쓰러지는 모습까지 보여 줍니다.
+  }
   return { obstacles, length: d + speed * 1.2, speed };
 }
 
@@ -117,6 +123,10 @@ export function judge(o: Obstacle, tc: number, now: number, hist: Sample[], punc
       if ((o.count ?? 0) >= SPRINT.perfect) return 'perfect';
       return now >= tc ? ((o.count ?? 0) >= SPRINT.good ? 'good' : 'miss') : null;
     }
+    case 'boss': {
+      if (o.count! >= o.hp!) return 'perfect';
+      return now >= tc ? (o.count! >= Math.ceil(o.hp! / 2) ? 'good' : 'miss') : null;
+    }
     case 'punch': {
       const dt = punchAt - tc;
       if (dt >= -750 && dt <= LATE) return dt >= -480 ? 'perfect' : 'good';
@@ -127,11 +137,11 @@ export function judge(o: Obstacle, tc: number, now: number, hist: Sample[], punc
 
 export interface Tally { score: number; combo: number; best: number; perfect: number; good: number; miss: number }
 export const newTally = (): Tally => ({ score: 0, combo: 0, best: 0, perfect: 0, good: 0, miss: 0 });
-export function applyVerdict(t: Tally, v: Verdict, run: number): number {
+export function applyVerdict(t: Tally, v: Verdict, run: number, weight = 1): number {
   t[v]++;
   if (v === 'miss') { t.combo = 0; return 0; }
   t.combo++; t.best = Math.max(t.best, t.combo);
-  const gain = Math.round((v === 'perfect' ? 100 : 60) * (1 + Math.min(t.combo - 1, 20) * 0.05) * (1 + run * 0.5));
+  const gain = Math.round((v === 'perfect' ? 100 : 60) * (1 + Math.min(t.combo - 1, 20) * 0.05) * (1 + run * 0.5) * weight);
   t.score += gain;
   return gain;
 }
@@ -156,11 +166,11 @@ export class Tempo {
   /** 다음 단계는 그 자체로 빨라지므로, 바뀐 만큼의 절반만 이어 갑니다. */
   next() { this.rate = 1 + (this.rate - 1) / 2; this.recent = []; }
   /** 다음 장애물 앞에서 쓸 속도 배율. 연속 장애물, 뛰기 구간, 움직이는 벽, 퀴즈는 시간이 빠듯해 더 빨라지지 않게 합니다. */
-  at(next?: Obstacle) { return next && (next.chain || next.move || next.kind === 'sprint' || next.kind === 'quiz') ? Math.min(1, this.rate) : this.rate; }
+  at(next?: Obstacle) { return next && (next.chain || next.move || next.kind === 'sprint' || next.kind === 'boss' || next.kind === 'quiz') ? Math.min(1, this.rate) : this.rate; }
 }
 
 /** 동작 하나만 골라 천천히 연습하는 짧은 코스 */
-export type Drill = 'jump' | 'duck' | 'side' | 'low' | 'pose' | 'punch' | 'run' | 'chain' | 'moving';
+export type Drill = 'jump' | 'duck' | 'side' | 'low' | 'pose' | 'punch' | 'run' | 'chain' | 'moving' | 'boss';
 export interface Practice { label: string; tip: string; level: Level }
 const drill = (label: string, tip: string, kinds: Kind[], theme: number, more: Partial<Level> = {}): Practice => ({ label, tip, level: { name: label, sub: tip, kinds, fresh: [], sprints: [], count: 8, speed: 8, every: 3, theme, ...more } });
 export const DRILLS: Record<Drill, Practice> = {
@@ -173,6 +183,7 @@ export const DRILLS: Record<Drill, Practice> = {
   run: drill('제자리 뛰기', '화살표 길이 끝나기 전에 여덟 걸음을 뛰어요', ['sprint'], 0, { sprints: [0, 1, 2, 3], count: 4 }),
   chain: drill('두 개 연속', '첫 동작을 끝내자마자 바로 다음 동작을 해요', ['hurdle', 'face', 'blockL', 'blockR'], 2, { chains: [0, 2, 4, 6], every: 3.4 }),
   moving: drill('움직이는 벽', '벽이 멈출 때까지 기다렸다가 화살표 쪽으로 피해요', ['blockL', 'blockR'], 4, { moving: 1 }),
+  boss: drill('대장 로봇', '대장 로봇이 나오면 양팔을 번갈아 빠르게 뻗어요', ['bot'], 3, { count: 2, boss: 5 }),
 };
 
 /** 2인 대결 승패: 0 = 왼쪽 선수, 1 = 오른쪽 선수, null = 무승부 */

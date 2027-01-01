@@ -112,7 +112,7 @@ export class MotionTracker {
   history: Sample[] = [];
   private s: Body | null = null;
   private kneeSign = 0; private flipAt = -1e9; private legMean = 0; private legNow = 0; private bobMean = 0; private stepTimes: number[] = [];
-  private ext = { R: [] as { t: number; e: number }[], L: [] as { t: number; e: number }[] };
+  private ext = { R: [] as { t: number; e: number; f: number }[], L: [] as { t: number; e: number; f: number }[] };
   private recent: { t: number; sh: number; hip: number; foot: number; width: number }[] = [];
   /** 준비 자세에서 가운데로부터 벗어난 정도(+ 면 본인 오른쪽으로 치우침). 0 이면 가운데 */
   offCenter = 0;
@@ -283,13 +283,14 @@ export class MotionTracker {
       const arm = len(S, E) + len(E, W), reach = len(S, W);
       const e = reach / Math.max(arm, 0.01);
       const h = this.ext[side];
-      h.push({ t, e });
+      const f = S.z - W.z; // 주먹이 어깨보다 앞으로 나온 거리(m)
+      h.push({ t, e, f });
       while (h.length && t - h[0].t > 450) h.shift();
       const level = Math.abs(W.y - S.y) < reach * 0.62; // 주먹이 어깨 높이 근처
-      const was = Math.min(...h.map((v) => v.e));
+      const was = Math.min(...h.map((v) => v.e)), back = Math.min(...h.map((v) => v.f));
       // 접혀 있던 팔이 짧은 시간에 쭉 펴지면 펀치. 앞으로 뻗은 팔은 z 값으로도 확인합니다.
-      const forward = S.z - W.z > 0.24;
-      if ((lm[c].visibility ?? 1) > 0.3 && level && t - st.punchAt > 420 && ((e > 0.86 && e - was > 0.13) || (forward && e > 0.74 && e - was > 0.1))) {
+      const forward = f > 0.24, thrust = f > 0.3 && f - back > 0.2 && e > 0.8; // thrust: 팔을 굽히지 않고 늘어뜨렸다가 바로 내지름
+      if ((lm[c].visibility ?? 1) > 0.3 && level && t - st.punchAt > (side === st.punchSide ? 420 : 230) && ((e > 0.86 && e - was > 0.13) || (forward && e > 0.74 && e - was > 0.1) || thrust)) {
         st.punchAt = t; st.punchSide = side; st.punches++;
         h.length = 0;
       }

@@ -116,3 +116,13 @@ describe('동작 인식', () => {
 });
 /** 뛸 때 몸은 오르내려도 디딘 발은 바닥에 있도록 발목을 되돌립니다. */
 function shiftFeet(p: Pt[], dy: number) { for (const i of [27, 28]) p[i].y += dy * 0.2; return p; }
+
+describe('펀치', () => {
+  /** 팔 모양(m): 늘어뜨림, 가드(굽혀서 가슴 앞), 앞으로 쭉, 옆으로 쭉 */
+  const ARM = { down: [[0.05, 0.27, 0], [0.06, 0.52, 0.01]], guard: [[0.08, 0.24, 0.05], [0.02, 0.05, 0.2]], out: [[0, 0.02, 0.27], [0, 0.03, 0.52]], side: [[0.27, 0, 0], [0.52, 0, 0]], run: [[0.05, 0.25, 0.08], [0.03, 0.12, 0.28]] };
+  const world = (r: keyof typeof ARM, l: keyof typeof ARM): Pt[] => { const p: Pt[] = Array.from({ length: 33 }, () => ({ x: 0, y: 0, z: 0, visibility: 1 })); for (const [k, S, E, W, a] of [[-1, 12, 14, 16, r], [1, 11, 13, 15, l]] as const) { p[S] = { x: k * 0.17, y: -0.45, z: 0 }; ARM[a].forEach(([x, y, z], i) => (p[i ? W : E] = { x: k * (0.17 + x), y: -0.45 + y, z: -z })); } return p; };
+  const go = (seq: [keyof typeof ARM, keyof typeof ARM, number][], times = 1) => { const { m } = ready(); let t = 9000; for (let k = 0; k < times; k++) for (const [r, l, n] of seq) for (let i = 0; i < n; i++) m.update(body(), world(r, l), A, (t += 33)); return m.state.punches; };
+  it('굽혔다가 뻗어도, 늘어뜨렸다가 바로 뻗어도 한 번으로 센다', () => { expect(go([['guard', 'guard', 15], ['out', 'guard', 20]])).toBe(1); expect(go([['down', 'down', 15], ['out', 'down', 20]])).toBe(1); });
+  it('양팔을 번갈아 빠르게 뻗으면 모두 센다 (1초에 세 번)', () => { expect(go([['out', 'guard', 10], ['guard', 'out', 10]], 6)).toBe(11); }); // 맨 처음은 이미 뻗은 채로 시작해 세지 않음
+  it('팔을 옆으로 벌리거나 팔을 흔들며 뛰는 것은 펀치가 아니다', () => { expect(go([['down', 'down', 15], ['side', 'side', 15]])).toBe(0); expect(go([['run', 'down', 6], ['down', 'run', 6]], 8)).toBe(0); });
+});

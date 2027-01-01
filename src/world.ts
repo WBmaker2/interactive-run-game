@@ -57,7 +57,9 @@ function signTexture(text: string, color: string) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
 }
 
-interface Placed { ob: Obstacle; node: THREE.Object3D; vel: THREE.Vector3 | null; spin: THREE.Vector3 }
+/** 대장 로봇이 싸우는 동안 서 있는 거리(m) */
+const FIGHT = 4.2;
+interface Placed { ob: Obstacle; node: THREE.Object3D; /** 대장이 맞아 밀려난 정도 */ hurt: number; vel: THREE.Vector3 | null; spin: THREE.Vector3 }
 
 export class World {
   scene = new THREE.Scene();
@@ -145,7 +147,7 @@ export class World {
     for (const ob of obs) {
       if (ob.kind === 'gap') { this.gaps.add(Math.round((ob.d - TILE / 2) / TILE)); continue; }
       const node = this.build(ob); this.scene.add(node);
-      this.items.push({ ob, node, vel: null, spin: new THREE.Vector3() });
+      this.items.push({ ob, node, vel: null, hurt: 0, spin: new THREE.Vector3() });
     }
   }
   private signs: THREE.Texture[] = [];
@@ -183,6 +185,14 @@ export class World {
       }
       return g;
     }
+    if (ob.kind === 'boss') { // 대장 로봇: 커다란 빨간 로봇에 왕관과 화난 눈썹
+      const g = new THREE.Group(), body = this.kit.clone('ob_bot'), gold = new THREE.MeshStandardMaterial({ color: 0xffc52e, roughness: 0.35, emissive: 0x6b4a00 }), ink = new THREE.MeshStandardMaterial({ color: 0x1c2250 });
+      body.traverse((o) => { const m = o as THREE.Mesh, v = m.material as THREE.MeshStandardMaterial; if (m.isMesh && v.name === 'blue') { m.material = v.clone(); (m.material as THREE.MeshStandardMaterial).color.set(0xd6242f); } });
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.38, 0.2, 20), gold); band.position.y = 2.78; g.add(body, band);
+      for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2, c = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.32, 10), gold); c.position.set(Math.sin(a) * 0.34, 3.0, Math.cos(a) * 0.34); g.add(c); }
+      for (const k of [-1, 1]) { const b = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.09, 0.1), ink); b.position.set(k * 0.24, 2.55, 0.42); b.rotation.z = k * 0.42; g.add(b); }
+      g.scale.setScalar(1.5); return this.cast(g);
+    }
     if (ob.kind === 'blockL' || ob.kind === 'blockR') {
       const g = new THREE.Group(), k = ob.kind === 'blockL' ? 1 : -1, b = this.kit.clone('ob_block'), a = this.kit.clone('arrow_big');
       b.position.x = -k * 1.05; a.position.set(-k * 1.05, 1.5, 0.56); a.rotation.z = -k * Math.PI / 2; g.add(b, a);
@@ -203,8 +213,13 @@ export class World {
     if (v === 'miss') this.shake = 0.45;
     const it = this.items.find((i) => i.ob === ob); if (!it) return;
     if (ob.kind === 'bot' && v !== 'miss') { it.vel = new THREE.Vector3((Math.random() - 0.5) * 8, 9, -26); it.spin.set(-9, 3, 5); this.burst(new THREE.Vector3(0, 1.4, it.node.position.z), 40); }
+    else if (ob.kind === 'boss') { // 쓰러지면 뒤로 날아가고, 아니면 훌쩍 뛰어 도망갑니다.
+      if (v === 'perfect') { this.shake = 0.3; it.vel = new THREE.Vector3(1.5, 10, -17); it.spin.set(-7, 1, 3); this.burst(new THREE.Vector3(0, 3, it.node.position.z), 70); } else { it.vel = new THREE.Vector3(v === 'good' ? 12 : 0, 15, -12); it.spin.set(0, v === 'good' ? 4 : 0, 0); }
+    }
     else if (v === 'miss' && ob.kind !== 'face' && ob.kind !== 'laser' && ob.kind !== 'sprint' && ob.kind !== 'quiz') { it.vel = new THREE.Vector3((Math.random() - 0.5) * 6, 9, -14); it.spin.set(-6, 2, 4); }
   }
+  /** 대장 로봇이 한 대 맞음 */
+  hit(ob: Obstacle) { const it = this.items.find((i) => i.ob === ob); if (!it) return; it.hurt = 1; this.shake = Math.max(this.shake, 0.14); this.burst(new THREE.Vector3((Math.random() - 0.5) * 1.2, 2.4, it.node.position.z + 0.8), 10); }
   burst(at: THREE.Vector3, n: number) {
     for (let i = 0; i < n; i++) { const b = this.bitData[this.bitNext = (this.bitNext + 1) % 160]; b.p.copy(at); b.v.set((Math.random() - 0.5) * 9, 3 + Math.random() * 6, (Math.random() - 0.5) * 6 - 4); b.life = 1; }
   }
@@ -246,6 +261,7 @@ export class World {
     for (const it of this.items) {
       const z = dist - it.ob.d, n = it.node; n.visible = z > -150 && z < 9;
       if (it.vel) { it.vel.y -= 22 * dt; n.position.x += it.vel.x * dt; n.position.y += it.vel.y * dt; n.position.z += it.vel.z * dt; n.rotation.x += it.spin.x * dt; n.rotation.y += it.spin.y * dt; n.rotation.z += it.spin.z * dt; if (n.position.y < -40) n.visible = false; }
+      else if (it.ob.kind === 'boss') { it.hurt = Math.max(0, it.hurt - dt * 4); const on = dist >= it.ob.start!, t = o.time * (on ? 9 : 5); n.visible = it.ob.start! - dist < 120; n.position.set(on ? Math.sin(o.time * 3) * 0.25 : 0, Math.abs(Math.sin(t)) * 0.18, Math.min(0, dist - it.ob.start!) - FIGHT - it.hurt * 0.9); n.rotation.set(-it.hurt * 0.35, 0, Math.sin(t) * 0.05); }
       else { n.position.z = z; if (it.ob.move) { const k = it.ob.kind === 'blockL' ? 1 : -1; n.position.x = k * 1.05 * (1 - sway(it.ob, dist, this.pace)); n.getObjectByName('arrow')!.visible = settled(it.ob, dist, this.pace); } if (it.ob.kind === 'bot') { n.position.y = Math.abs(Math.sin(o.time * 6)) * 0.12; n.rotation.z = Math.sin(o.time * 6) * 0.06; } if (it.ob.kind === 'face') n.scale.y = 1 + Math.sin(o.time * 7) * 0.012; }
     }
     for (let i = 0; i < 160; i++) {

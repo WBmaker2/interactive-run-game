@@ -95,7 +95,7 @@ function title() {
 // ---------- 기록과 배지 ----------
 const starLine = (n: number) => `<span class="sl" role="img" aria-label="별 ${n}개"><b>${'★'.repeat(n)}</b>${'★'.repeat(3 - n)}</span>`;
 const medal = (b: Badge) => {
-  const art: Record<Badge, string> = { first: icon('run'), star3: '<em>★</em>', clean: '<em>0</em>', combo10: '<em>10</em>', combo20: '<em>20</em>', all: '<em>5</em>', allStars: '<em>15★</em>', jump100: icon('jump'), squat100: icon('duck'), step1000: '<em>1000</em>', drills: icon('pose'), duo: '<em>2인</em>', quiz10: '<em>만점</em>', quiz100: '<em>?</em>' };
+  const art: Record<Badge, string> = { first: icon('run'), star3: '<em>★</em>', clean: '<em>0</em>', combo10: '<em>10</em>', combo20: '<em>20</em>', all: '<em>5</em>', allStars: '<em>15★</em>', jump100: icon('jump'), squat100: icon('duck'), step1000: '<em>1000</em>', drills: icon('pose'), duo: '<em>2인</em>', quiz10: '<em>만점</em>', quiz100: '<em>?</em>', boss1: icon('punch'), boss10: '<em>10대장</em>' };
   return `<span class="medal" aria-hidden="true">${art[b]}</span>`;
 };
 /** 결과 화면에 붙이는 새 배지 알림 */
@@ -210,7 +210,7 @@ function quizResult() {
 /** 연습할 동작 고르기 */
 function pick() {
   mode = 'pick'; drill = null; hudOn(false); audio.stopMusic(); scenery(0);
-  const art: Record<Drill, string> = { jump: icon('jump'), duck: icon('duck'), side: icon('right'), low: icon('duckR'), pose: icon('pose'), punch: icon('punch'), run: icon('run'), chain: `<div class="two">${icon('jump')}${icon('duck')}</div>`, moving: icon('look') };
+  const art: Record<Drill, string> = { jump: icon('jump'), duck: icon('duck'), side: icon('right'), low: icon('duckR'), pose: icon('pose'), punch: icon('punch'), run: icon('run'), chain: `<div class="two">${icon('jump')}${icon('duck')}</div>`, moving: icon('look'), boss: '<em>대장</em>' };
   screen(`<section class="panel"><h2>어떤 동작을 연습할까요?</h2><p>고른 동작만 천천히 나옵니다. 점수는 최고 기록에 들어가지 않아요.</p>
     <div class="moves picks">${(Object.keys(DRILLS) as Drill[]).map((d) => `<button class="move" data-drill="${d}">${art[d]}${DRILLS[d].label}</button>`).join('')}</div>
     <div class="row"><button class="btn" id="home">처음으로</button></div></section>`);
@@ -283,9 +283,9 @@ function intro(i: number) {
   mode = 'intro'; level = i; const lv = LEVELS[i]; hudOn(false); scenery(LEVELS[i].theme);
   const acts: Action[] = ['run', ...new Set(lv.kinds.map((k) => ACTION[k]))], fresh = new Set(i ? lv.fresh.map((k) => ACTION[k]) : []);
   const before = new Set<Action>(LEVELS.slice(0, i).flatMap((l) => l.kinds.map((k) => ACTION[k])));
-  const name: Record<Action, string> = { run: '제자리 뛰기', jump: '점프', duck: '앉기', left: '왼쪽으로', right: '오른쪽으로', pose: '모양 따라 하기', punch: '펀치', duckL: '앉아서 옆으로', duckR: '앉아서 옆으로', quiz: '정답 쪽으로' };
+  const name: Record<Action, string> = { run: '제자리 뛰기', jump: '점프', duck: '앉기', left: '왼쪽으로', right: '오른쪽으로', pose: '모양 따라 하기', punch: '펀치', duckL: '앉아서 옆으로', duckR: '앉아서 옆으로', quiz: '정답 쪽으로', boss: '대장 로봇' };
   const had = LEVELS.slice(0, i), tile = (svg: string, label: string, isNew: boolean) => `<div class="move ${isNew ? 'new' : ''}">${svg}${label}</div>`;
-  const extra = (lv.chains ? tile(`<div class="two">${icon('jump')}${icon('duck')}</div>`, '두 개 연속', !had.some((l) => l.chains)) : '') + (lv.moving ? tile(icon('look'), '움직이는 벽', !had.some((l) => l.moving)) : '');
+  const extra = (lv.chains ? tile(`<div class="two">${icon('jump')}${icon('duck')}</div>`, '두 개 연속', !had.some((l) => l.chains)) : '') + (lv.moving ? tile(icon('look'), '움직이는 벽', !had.some((l) => l.moving)) : '') + (lv.boss ? tile(icon('boss'), '마지막에 대장 로봇', false) : '');
   screen(`<section class="panel"><h2>${i + 1}단계 ${lv.name}</h2><p>${lv.sub}. 화살표 길에서는 제자리에서 힘껏 뛰어요.</p>
     <div class="moves">${acts.filter((a) => a !== 'duckL').map((a) => tile(icon(a), name[a], fresh.has(a) && !before.has(a))).join('')}${extra}</div>
     <div class="row"><button class="btn main" data-go>출발</button><button class="btn" id="home">처음으로</button></div>
@@ -324,7 +324,8 @@ function finishLevel() {
 }
 function soloResult(last: boolean, go: () => void) {
   const p = players[0], t = p.tally, n = stars(t), s = p.moved, had = records.stages[level].score;
-  addMoves(records, s); const best = addStage(records, level, t) && had > 0, got = award(records, today(), { stage: t }); saveRecords();
+  addMoves(records, s); if (p.obstacles.at(-1)!.kind === 'boss' && p.obstacles.at(-1)!.verdict === 'perfect') records.bosses++;
+  const best = addStage(records, level, t) && had > 0, got = award(records, today(), { stage: t }); saveRecords();
   for (let k = 0; k < 3; k++) p.celebrate();
   screen(`<section class="panel"><h2>${level + 1}단계 완주!</h2><div class="stars" aria-label="별 ${n}개">${'<b>★</b>'.repeat(n)}${'★'.repeat(3 - n)}</div>
     <div class="stats"><div>${best ? '최고 점수!' : '점수'}<strong>${t.score.toLocaleString()}</strong></div><div>완벽<strong>${t.perfect}</strong></div><div>좋아요<strong>${t.good}</strong></div><div>아쉬움<strong>${t.miss}</strong></div><div>최고 콤보<strong>${t.best}</strong></div>

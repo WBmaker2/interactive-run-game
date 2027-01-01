@@ -98,6 +98,7 @@ export const sfx = {
   good() { T(hz(76), 0, 0.12, 'triangle', 0.22); T(hz(81), 0.07, 0.14, 'triangle', 0.22); },
   miss() { T(220, 0, 0.28, 'sawtooth', 0.14, 70); N(0.16, 0.2, 400); },
   punch() { T(190, 0, 0.16, 'sine', 0.6, 40); N(0.1, 0.35, 800); },
+  boom() { T(150, 0, 0.5, 'sine', 0.7, 30); N(0.5, 0.45, 500); [72, 76, 79, 84].forEach((n, i) => T(hz(n), 0.18 + i * 0.07, 0.25, 'triangle', 0.25)); },
   jump() { T(320, 0, 0.18, 'sine', 0.16, 720); },
   count(last: boolean) { T(last ? 1046 : 523, 0, last ? 0.4 : 0.14, 'square', 0.12); },
   clear() { [72, 76, 79, 84, 79, 84, 88].forEach((n, i) => T(hz(n), i * 0.1, 0.3, 'triangle', 0.25)); },

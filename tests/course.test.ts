@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ACTION, DRILLS, LEVELS, Tempo, TEMPO, settled, SETTLE, sway, applyVerdict, buildCourse, judge, newTally, poseDeck, SPRINT, stars, TILE, totals, winner, wins, type Obstacle } from '../src/course';
+import { ACTION, BOSS, DRILLS, LEVELS, Tempo, TEMPO, settled, SETTLE, sway, applyVerdict, buildCourse, judge, newTally, poseDeck, SPRINT, stars, TILE, totals, winner, wins, type Obstacle } from '../src/course';
 import { POSE_NAMES, zeroPoses, type Sample } from '../src/motion';
 const zero = zeroPoses();
 const hist = (f: (t: number) => Partial<Sample>): Sample[] => Array.from({ length: 60 }, (_, i) => { const t = 4000 + i * 33; return { t, airborne: false, duck: false, low: false, lane: 0 as const, offset: 0, poses: zero, ...f(t) }; });
@@ -10,7 +10,7 @@ describe('코스', () => {
   it('모든 단계에서 간격이 충분하고 같은 동작이 세 번 연속되지 않는다', () => {
     LEVELS.forEach((lv) => { for (let seed = 0; seed < 40; seed++) {
       const c = buildCourse(lv, 'normal', seed);
-      expect(c.obstacles).toHaveLength(lv.count);
+      expect(c.obstacles).toHaveLength(lv.count + 1); expect(c.obstacles.at(-1)!.kind).toBe('boss');
       expect(c.length).toBeGreaterThan(c.obstacles.at(-1)!.d);
       c.obstacles.forEach((o, i, a) => {
         if (i) expect((o.d - a[i - 1].d) / c.speed).toBeGreaterThan(o.chain === 2 ? 1 : 1.6);
@@ -62,6 +62,19 @@ describe('판정', () => {
     expect(judge(run(SPRINT.perfect), tc, tc - 1000, [], NONE)).toBe('perfect');
     expect(judge(run(5), tc, tc - 1000, [], NONE)).toBeNull();
     expect(judge(run(5), tc, tc, [], NONE)).toBe('good'); expect(judge(run(1), tc, tc, [], NONE)).toBe('miss');
+  });
+});
+describe('대장 로봇', () => {
+  const b = (count: number, hp = 5): Obstacle => ({ id: 0, kind: 'boss', d: 50, start: 10, count, hp });
+  it('정해진 횟수를 때리면 바로 쓰러지고, 시간이 끝나면 절반을 기준으로 나눈다', () => {
+    expect(judge(b(5), 5000, 3000, [], NONE)).toBe('perfect'); expect(judge(b(4), 5000, 4999, [], NONE)).toBeNull();
+    expect(judge(b(3), 5000, 5000, [], NONE)).toBe('good'); expect(judge(b(2), 5000, 5000, [], NONE)).toBe('miss'); expect(applyVerdict(newTally(), 'perfect', 0, BOSS.weight)).toBe(300);
+  });
+  it('마지막 장애물 뒤에 준비할 시간을 두고 나오며, 쓰러지는 모습을 볼 시간이 있다', () => {
+    for (const lv of LEVELS) for (const pace of ['easy', 'normal', 'fast'] as const) for (let seed = 0; seed < 30; seed++) {
+      const c = buildCourse(lv, pace, seed), x = c.obstacles.at(-1)!, prev = c.obstacles.at(-2)!; expect(x.id).toBe(c.obstacles.length - 1); expect(x.hp).toBe(lv.boss);
+      expect((x.start! - prev.d) / c.speed).toBeGreaterThan(1.8); expect((x.d - x.start!) / c.speed).toBeCloseTo(BOSS.seconds); expect((c.length - x.d) / c.speed).toBeGreaterThan(2);
+    }
   });
 });
 describe('미션 구성', () => {
@@ -117,15 +130,15 @@ describe('자동 난이도', () => {
   });
   it('다음 단계에는 절반만 이어 가고, 빠듯한 장애물 앞에서는 더 빨라지지 않는다', () => {
     const t = run(Array(99).fill('perfect')), o = ob('hurdle'); expect(t.at(o)).toBe(TEMPO.max);
-    for (const x of [{ ...o, chain: 1 as const }, { ...o, chain: 2 as const }, { ...o, move: true }, ob('sprint')]) expect(t.at(x)).toBe(1);
+    for (const x of [{ ...o, chain: 1 as const }, { ...o, chain: 2 as const }, { ...o, move: true }, ob('sprint'), ob('boss')]) expect(t.at(x)).toBe(1);
     t.next(); expect(t.rate).toBeCloseTo(1.1); const s = run(Array(99).fill('miss')); expect(s.at({ ...o, chain: 1 })).toBe(TEMPO.min);
   });
 });
 describe('동작 연습', () => {
   it('고른 동작만 나오는 코스를 만든다', () => {
     for (const d of Object.values(DRILLS)) for (const pace of ['easy', 'normal', 'fast'] as const) for (let seed = 0; seed < 30; seed++) {
-      const { obstacles: o, speed } = buildCourse(d.level, pace, seed); expect(o).toHaveLength(d.level.count);
-      o.forEach((v, i) => { expect(d.level.kinds).toContain(v.kind); if (i) expect(((v.start ?? v.d) - o[i - 1].d) / speed).toBeGreaterThan(1); });
+      const { obstacles: o, speed } = buildCourse(d.level, pace, seed); expect(o).toHaveLength(d.level.count + (d.level.boss ? 1 : 0));
+      o.forEach((v, i) => { if (v.kind !== 'boss') expect(d.level.kinds).toContain(v.kind); if (i) expect(((v.start ?? v.d) - o[i - 1].d) / speed).toBeGreaterThan(1); });
     }
     const c = (k: keyof typeof DRILLS) => buildCourse(DRILLS[k].level, 'normal', 3).obstacles;
     expect(c('chain').every((v) => v.chain)).toBe(true); expect(c('moving').every((v) => v.move)).toBe(true);
