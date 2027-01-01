@@ -1,6 +1,8 @@
 /** 웹캠 관절 좌표 → 게임 동작(점프·앉기·좌우·달리기·펀치·포즈). 화면과 무관한 순수 로직입니다. */
 export interface Pt { x: number; y: number; z: number; visibility?: number }
 export type Lane = -1 | 0 | 1;
+/** 움직임 방식: 온몸으로 / 점프 없이 조용히(점프 대신 만세) / 의자에 앉아서(팔과 상체만) */
+export type Style = 'full' | 'quiet' | 'chair';
 export type Arms = [number, number, number, number];
 /**
  * 신체 모양. arms = [오른팔 위, 오른팔 아래, 왼팔 위, 왼팔 아래] 각도이고 바깥쪽 수평 = 0°, 위 = 90°, 안쪽 = 180° 입니다.
@@ -44,6 +46,14 @@ export const T = {
 };
 /** 개인별 앉기 기준: 시작할 때 앉아 본 깊이의 ratio 만큼만 앉으면 인정합니다. 기본값(T.low)보다 엄격해지지 않고, 무릎만 굽힌 정도(0.38)가 통과할 만큼 느슨해지지도 않습니다. */
 export const FIT = { /** 앉아 보기로 인정하는 깊이 */ sh: 0.48, hip: 0.3, /** 이만큼도 못 앉으면 기본 기준을 씁니다 */ least: 0.42, leastHip: 0.25, ratio: 0.8, minLow: 0.385, minHip: 0.24, holdMs: 200, waitMs: 15000 };
+/** 팔과 상체로 하는 동작의 기준. 모두 몸통 길이가 단위입니다. */
+export const EASY = {
+  /** 만세: 두 손목이 코보다 이만큼 위. 앉아서 할 때 손이 머리 가까이에 있으면 머리 감싸기와 헷갈리지 않게 upNear 까지 들어야 합니다. upExit 까지 내려야 다음 만세를 셉니다 */ up: 0.25, upNear: 0.42, upExit: 0.1, upMaxMs: 900,
+  /** 숙이기: 코가 내려온 정도 */ bow: 0.28, bowMin: 0.18, bowSeen: 0.16, bowFull: 0.42, ratio: 0.6,
+  /** 머리 감싸기: 손목이 코에서 옆, 위, 아래로 이 안에 이만큼 머묾 */ tuck: { side: 0.55, above: 0.4, below: 0.2, ms: 130 },
+  /** 기울이기: 어깨가 옮겨 간 정도에 곱해 한 걸음 옮긴 것과 같은 크기로 맞춥니다 */ lean: 2.5, /** 한 팔을 옆으로 뻗었을 때의 자리 */ arm: 0.95,
+  /** 팔 흔들기: 두 손목 높이 차이 */ pump: 0.11, /** 의자 자리가 가운데에서 벗어나도 되는 정도 */ center: 0.7,
+};
 const I = { nose: 0, shL: 11, shR: 12, elL: 13, elR: 14, wrL: 15, wrR: 16, hipL: 23, hipR: 24, knL: 25, knR: 26, anL: 27, anR: 28 };
 const vis = (p?: Pt) => (p?.visibility ?? 1) > 0.5;
 const deg = 180 / Math.PI;
@@ -59,7 +69,7 @@ export function sameBody(now: Spot, last: Spot | null, other: Spot): boolean {
   return Math.abs(now.x - now.home) > Math.abs(other.x - other.home);
 }
 
-export interface Base { x: number; sh: number; hip: number; torso: number; foot: number; legs: boolean }
+export interface Base { x: number; sh: number; hip: number; torso: number; foot: number; legs: boolean; nose: number; shX: number }
 
 export function newState(): MotionState {
   return {
@@ -69,7 +79,7 @@ export function newState(): MotionState {
   };
 }
 
-interface Body { x: number; sh: number; hip: number; torso: number; foot: number; width: number; hips: boolean; legs: boolean; feet: boolean }
+interface Body { x: number; shX: number; nose: number; sh: number; hip: number; torso: number; foot: number; width: number; hips: boolean; legs: boolean; feet: boolean }
 
 function readBody(lm: Pt[], aspect: number): Body {
   const X = (i: number) => (0.5 - lm[i].x) * aspect; // 거울처럼 보이도록 좌우 반전: 본인 오른쪽이 +
@@ -81,7 +91,7 @@ function readBody(lm: Pt[], aspect: number): Body {
   const torso = hips ? Math.max(0.05, Math.hypot(shX - hipX, sh - hip)) : Math.max(0.05, width * 1.45);
   const ankles = [I.anL, I.anR].every((i) => vis(lm[i]) && lm[i].y < 1);
   const foot = ankles ? Math.max(lm[I.anL].y, lm[I.anR].y) + torso * 0.12 : 1;
-  return { x: hips ? shX * 0.65 + hipX * 0.35 : shX, sh, hip, torso, foot, width, hips, legs, feet: ankles };
+  return { shX, nose: lm[I.nose].y, x: hips ? shX * 0.65 + hipX * 0.35 : shX, sh, hip, torso, foot, width, hips, legs, feet: ankles };
 }
 
 /** 팔 각도(정면 기준). 본인 오른팔/왼팔 모두 바깥쪽이 0° */
@@ -107,12 +117,18 @@ export function poseScore(angles: number[], pose: PoseName, legs: { spread: numb
 }
 
 export class MotionTracker {
+  style: Style = 'full';
+  /** 모양 만들기 벽 앞에서는 만세, 머리 감싸기, 팔 뻗기를 다른 동작으로 읽지 않습니다. */
+  free = true;
+  /** 앉아서 팔을 흔드는 길에서는 흔드는 팔을 펀치로 세지 않습니다. */
+  pumping = false;
+  private upArmed = true; private tuckFrom = 0; private hands = false; private offFrom = 0;
   base: Base | null = null;
   state = newState();
   history: Sample[] = [];
   private s: Body | null = null;
   private kneeSign = 0; private flipAt = -1e9; private legMean = 0; private legNow = 0; private bobMean = 0; private stepTimes: number[] = [];
-  private ext = { R: [] as { t: number; e: number; f: number }[], L: [] as { t: number; e: number; f: number }[] };
+  private ext = { R: [] as { t: number; e: number; f: number; l: number }[], L: [] as { t: number; e: number; f: number; l: number }[] };
   private recent: { t: number; sh: number; hip: number; foot: number; width: number }[] = [];
   /** 준비 자세에서 가운데로부터 벗어난 정도(+ 면 본인 오른쪽으로 치우침). 0 이면 가운데 */
   offCenter = 0;
@@ -123,11 +139,16 @@ export class MotionTracker {
   squat = { sh: 0, hip: 0, done: false };
   private deep: { t: number; sh: number; hip: number }[] = [];
 
-  resetCalibration() { this.base = null; this.calib = []; this.need = { low: T.low, hip: T.lowHip }; this.squat = { sh: 0, hip: 0, done: false }; this.deep = []; }
+  resetCalibration() { this.base = null; this.calib = []; this.hands = false; this.upArmed = true; this.need = this.style === 'chair' ? { low: EASY.bow, hip: -Infinity } : { low: T.low, hip: T.lowHip }; this.squat = { sh: 0, hip: 0, done: false }; this.deep = []; }
 
   /** 앉아 보기: 충분히 앉았다가 일어나면 그 깊이로 기준을 맞춥니다. giveUp 이면 지금까지 본 것으로 끝냅니다. 0~1 진행률 */
   fitSquat(giveUp = false): number {
     const q = this.squat; if (q.done) return 1;
+    if (this.style === 'chair') { // 숙여 보기: 숙인 깊이에 맞추거나, 머리를 감싸는 것으로 대신합니다.
+      const ok = this.hands || q.sh >= EASY.bowFull;
+      if ((ok && !this.state.duck) || giveUp) { q.done = true; if (q.sh >= EASY.bowSeen) this.need.low = clamp(q.sh * EASY.ratio, EASY.bowMin, EASY.bow); return 1; }
+      return ok ? 0.9 : clamp(q.sh / EASY.bowFull, 0, 1) * 0.9;
+    }
     const deep = q.sh >= FIT.sh && q.hip >= FIT.hip, enough = q.sh >= FIT.least && q.hip >= FIT.leastHip;
     if ((deep && !this.state.duck) || giveUp) {
       q.done = true;
@@ -150,7 +171,8 @@ export class MotionTracker {
   calibrate(lm: Pt[] | null, aspect: number, t: number, holdMs = 1800): number {
     if (!lm || !vis(lm[I.shL]) || !vis(lm[I.shR])) { this.calib = []; return 0; }
     const b = readBody(lm, aspect);
-    this.offCenter = Math.abs(b.x) > T.center * b.torso ? b.x / b.torso : 0;
+    const chair = this.style === 'chair';
+    this.offCenter = Math.abs(b.x) > (chair ? EASY.center : T.center) * b.torso ? b.x / b.torso : 0;
     if (this.offCenter) { this.calib = []; return 0; }
     this.calib.push({ t, b });
     const c0 = this.calib[0].b;
@@ -158,7 +180,7 @@ export class MotionTracker {
     const p = (t - this.calib[0].t) / holdMs;
     if (p >= 1) {
       const med = (f: (b: Body) => number) => this.calib.map((c) => f(c.b)).sort((x, y) => x - y)[this.calib.length >> 1];
-      this.base = { x: 0 /* 카메라 가운데 = 길 가운데 */, sh: med((v) => v.sh), hip: med((v) => v.hip), torso: med((v) => v.torso), foot: med((v) => v.foot), legs: b.legs };
+      this.base = { x: chair ? med((v) => v.x) : 0 /* 카메라 가운데 = 길 가운데. 의자는 옮기기 어려우니 앉은 자리 */, shX: med((v) => v.shX), nose: med((v) => v.nose), sh: med((v) => v.sh), hip: med((v) => v.hip), torso: med((v) => v.torso), foot: med((v) => v.foot), legs: b.legs };
       this.calib = []; this.s = null; this.bobMean = this.base.sh; this.stepTimes = []; this.history = []; this.recent = [];
       Object.assign(this.state, { airborne: false, duck: false, low: false, lane: 0, rise: 0 });
     }
@@ -177,11 +199,12 @@ export class MotionTracker {
     const raw = readBody(lm, aspect);
     const k = 1 - Math.exp(-dt * 38); // 떨림만 살짝 줄이고 지연은 거의 없게
     const s = (this.s ??= { ...raw });
-    for (const key of ['x', 'sh', 'hip', 'torso', 'foot', 'width'] as const) s[key] += (raw[key] - s[key]) * k;
+    for (const key of ['x', 'shX', 'nose', 'sh', 'hip', 'torso', 'foot', 'width'] as const) s[key] += (raw[key] - s[key]) * k;
     s.hips = raw.hips; s.legs = raw.legs; s.feet = raw.feet;
 
+    if (this.style === 'chair') return this.updateChair(lm, world, aspect, s, base, t, dt, st);
     const rise = (base.sh - s.sh) / base.torso;
-    this.updateJump(s, base, rise, t, st);
+    this.updateJump(s, base, rise, t, st); if (this.style === 'quiet') this.updateArmsUp(lm, aspect, base, t, st);
     if (!st.duck && -rise > T.duck) { st.duck = true; st.squats++; }
     else if (st.duck && -rise < T.duckExit) {
       st.duck = false; // 일어난 직후에는 선 자세를 '평소 높이'로 삼아, 일어서는 동작을 점프로 세지 않습니다.
@@ -207,7 +230,7 @@ export class MotionTracker {
     }
 
     this.updateRun(lm, s, base, t, dt, st);
-    this.updatePunch(lm, world, t, st);
+    if (this.style === 'quiet' && (st.airborne || st.hop)) this.ext = { R: [], L: [] }; else this.updatePunch(lm, world, t, st);
     const ang = armAngles(lm, aspect);
     const armsOk = [I.elL, I.elR, I.wrL, I.wrR].every((i) => (lm[i].visibility ?? 1) > 0.3);
     st.poses = zeroPoses();
@@ -224,6 +247,42 @@ export class MotionTracker {
     while (this.history.length && t - this.history[0].t > 1600) this.history.shift();
   }
 
+  /** 만세: 두 손목이 머리 위로 올라간 순간을 점프처럼 셉니다. 계속 들고만 있으면 한 번입니다. */
+  private updateArmsUp(lm: Pt[], aspect: number, base: Base, t: number, st: MotionState) {
+    const seen = [I.wrL, I.wrR].every((i) => (lm[i].visibility ?? 1) > 0.3), high = seen ? (lm[I.nose].y - Math.max(lm[I.wrL].y, lm[I.wrR].y)) / base.torso : -1;
+    const wide = Math.min(...[I.wrL, I.wrR].map((i) => Math.abs(lm[i].x - lm[I.nose].x))) * aspect > EASY.tuck.side * base.torso, need = this.style === 'chair' && !wide ? EASY.upNear : EASY.up;
+    if (high < EASY.upExit) this.upArmed = true;
+    if (!st.airborne && this.upArmed && this.free && high > need) { st.airborne = true; this.upArmed = false; st.jumpAt = t; st.jumps++; }
+    else if (st.airborne && (high < EASY.upExit || t - st.jumpAt > EASY.upMaxMs)) st.airborne = false;
+    st.hop = !st.airborne && this.upArmed && high > 0; st.rise = 0;
+  }
+  /** 의자에 앉아서: 만세 = 점프, 숙이기나 머리 감싸기 = 앉기, 기울이기나 한 팔 뻗기 = 옆으로, 팔 흔들기 = 뛰기 */
+  private updateChair(lm: Pt[], world: Pt[] | null, aspect: number, s: Body, base: Base, t: number, dt: number, st: MotionState) {
+    this.updateArmsUp(lm, aspect, base, t, st);
+    const ang = armAngles(lm, aspect), W = [I.wrR, I.wrL], armsOk = [I.elL, I.elR, ...W].every((i) => (lm[i].visibility ?? 1) > 0.3), c = EASY.tuck;
+    const lean = (s.shX - base.shX) / base.torso, drop = (s.nose - base.nose) / base.torso - 0.75 * lean * lean; // 옆으로 기울일 때 머리가 낮아지는 만큼은 뺍니다.
+    const near = armsOk && this.free && !st.airborne && W.every((i) => { const up = (lm[I.nose].y - lm[i].y) / base.torso; return Math.abs(lm[i].x - lm[I.nose].x) * aspect < c.side * base.torso && up < c.above && up > -c.below; });
+    if (near) this.tuckFrom ||= t; else this.tuckFrom = 0;
+    const tuck = near && t - this.tuckFrom >= c.ms; if (tuck) this.hands = true;
+    const was = st.duck; st.duck = !st.airborne && (tuck || drop > this.need.low * (was ? 0.65 : 1)); st.low = st.duck; if (st.duck && !was) st.squats++;
+    this.measureSquat(t, drop, Infinity);
+
+    const out = (u: number, f: number, other: number) => u > -28 && u < 42 && f > -38 && f < 48 && other < -35;
+    const arm = !armsOk || !this.free || st.duck ? 0 : out(ang[0], ang[1], ang[2]) ? 1 : out(ang[2], ang[3], ang[0]) ? -1 : 0;
+    st.offset = arm ? arm * EASY.arm : clamp(lean * EASY.lean, -1.3, 1.3);
+    const o = st.offset, side = Math.sign(o) as Lane;
+    if (Math.abs(o) > T.lane) st.lane = side; else if (st.lane !== 0 && (Math.abs(o) < T.laneExit || side !== st.lane)) st.lane = 0;
+
+    // 고쳐 앉으면 기준이 천천히 따라갑니다. 4초 넘게 그대로면 자세를 바꾼 것으로 봅니다.
+    const away = (st.duck && !tuck) || Math.abs(lean * EASY.lean) > T.laneExit; if (away) this.offFrom ||= t; else this.offFrom = 0;
+    if (!st.airborne && !tuck && (!away || t - this.offFrom > 4000)) { const a = 1 - Math.exp(-dt / (away ? 0.5 : 4)); base.nose += (s.nose - base.nose) * a; base.shX += (s.shX - base.shX) * a; base.sh += (s.sh - base.sh) * a; }
+
+    this.stride((lm[I.wrL].y - lm[I.wrR].y) / base.torso, EASY.pump, armsOk && !st.airborne && !st.duck, true, t, dt, st);
+    if (st.airborne || st.duck || near || st.hop || this.pumping) this.ext = { R: [], L: [] }; else this.updatePunch(lm, world, t, st); // 팔을 들거나 머리를 감싸는 동작은 펀치가 아닙니다.
+    st.poses = zeroPoses(); if (armsOk) for (const p of POSE_NAMES) st.poses[p] = poseScore(ang, p, null);
+    st.t = t; this.record(); return st;
+  }
+
   private duckSince = 0;
   /** 최근 1.2초의 가운데 값. 제자리 뛰기의 흔들림에 끌려가지 않는 '평소 높이'입니다. */
   private middle() {
@@ -234,6 +293,7 @@ export class MotionTracker {
   /** 점프는 '평소 높이에서 갑자기, 두 발이 함께, 잠깐' 올라간 것만 인정합니다. */
   private updateJump(s: Body, base: Base, rise: number, t: number, st: MotionState) {
     if (!st.airborne && (!st.duck || !this.recent.length || t - this.duckSince > 2500)) { this.recent.push({ t, sh: s.sh, hip: s.hip, foot: s.foot, width: s.width }); while (t - this.recent[0].t > 1200) this.recent.shift(); }
+    if (this.style === 'quiet') return;
     const r = this.recent, m = this.middle(), up = (m.sh - s.sh) / base.torso, hipUp = (m.hip - s.hip) / base.torso, footUp = (m.foot - s.foot) / base.torso;
     const highs = r.filter((v) => v.t < t - 330).map((v) => (m.sh - v.sh) / base.torso).sort((a, b) => a - b);
     const bob = Math.min(0.2, Math.max(0, highs[Math.floor(highs.length * 0.9)] ?? 0)); // 뛰면서 생기는 평소 흔들림
@@ -263,10 +323,18 @@ export class MotionTracker {
       this.legMean += (this.legNow - this.legMean) * (1 - Math.exp(-dt / 0.8)); // 비스듬히 서거나 카메라가 기운 만큼은 빼고 봅니다.
       d = this.legNow - this.legMean; th = T.step;
     }
+    this.count(d, th, !st.duck && !st.airborne, s.legs, t, dt, st);
+  }
+  /** 두 손이나 두 발의 높이 차이가 번갈아 바뀌는 것을 걸음으로 셉니다. */
+  private stride(raw: number, th: number, ok: boolean, sided: boolean, t: number, dt: number, st: MotionState) {
+    this.legNow += (raw - this.legNow) * (1 - Math.exp(-dt / 0.02)); this.legMean += (this.legNow - this.legMean) * (1 - Math.exp(-dt / 0.8));
+    this.count(this.legNow - this.legMean, th, ok, sided, t, dt, st);
+  }
+  private count(d: number, th: number, ok: boolean, sided: boolean, t: number, dt: number, st: MotionState) {
     const sign = d > th ? 1 : d < -th ? -1 : 0;
-    if (sign && sign !== this.kneeSign && !st.duck && !st.airborne && t - this.flipAt > 90) {
+    if (sign && sign !== this.kneeSign && ok && t - this.flipAt > 90) {
       // 두 발을 1초 안에 번갈아 들었을 때만 걸음으로 셉니다.
-      if (this.kneeSign !== 0 && t - this.flipAt < 1000 && (s.legs || sign > 0)) { st.steps++; this.stepTimes.push(t); if (s.legs) { st.stepAt = t; st.stepSide = sign > 0 ? 'R' : 'L'; } }
+      if (this.kneeSign !== 0 && t - this.flipAt < 1000 && (sided || sign > 0)) { st.steps++; this.stepTimes.push(t); if (sided) { st.stepAt = t; st.stepSide = sign > 0 ? 'R' : 'L'; } }
       this.kneeSign = sign; this.flipAt = t;
     }
     this.stepTimes = this.stepTimes.filter((x) => t - x < 1600);
@@ -285,13 +353,15 @@ export class MotionTracker {
       const e = reach / Math.max(arm, 0.01);
       const h = this.ext[side];
       const f = S.z - W.z; // 주먹이 어깨보다 앞으로 나온 거리(m)
-      h.push({ t, e, f });
+      const l = Math.abs(W.y - S.y) / Math.max(reach, 0.01);
+      h.push({ t, e, f, l });
       while (h.length && t - h[0].t > 450) h.shift();
-      const level = Math.abs(W.y - S.y) < reach * 0.62; // 주먹이 어깨 높이 근처
+      const level = l < 0.62; // 주먹이 어깨 높이 근처
       const was = Math.min(...h.map((v) => v.e)), back = Math.min(...h.map((v) => v.f));
       // 접혀 있던 팔이 짧은 시간에 쭉 펴지면 펀치. 앞으로 뻗은 팔은 z 값으로도 확인합니다.
       const forward = f > 0.24, thrust = f > 0.3 && f - back > 0.2 && e > 0.8; // thrust: 팔을 굽히지 않고 늘어뜨렸다가 바로 내지름
-      if ((lm[c].visibility ?? 1) > 0.3 && level && t - st.punchAt > (side === st.punchSide ? 420 : 230) && ((e > 0.86 && e - was > 0.13) || (forward && e > 0.74 && e - was > 0.1) || thrust)) {
+      const lift = this.style === 'chair' && f > 0.36 && e > 0.8 && l < 0.35 && Math.max(...h.map((v) => v.l)) > 0.6; // 무릎에 두었던 손을 앞으로 내지름
+      if ((lm[c].visibility ?? 1) > 0.3 && level && t - st.punchAt > (side === st.punchSide ? 420 : 230) && ((e > 0.86 && e - was > 0.13) || (forward && e > 0.74 && e - was > 0.1) || thrust || lift)) {
         st.punchAt = t; st.punchSide = side; st.punches++;
         h.length = 0;
       }

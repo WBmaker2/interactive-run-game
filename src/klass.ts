@@ -1,10 +1,11 @@
 /** 수업용 모드: 모둠 명단, 뛰는 차례, 모둠 점수. 이름은 이 브라우저(localStorage)에만 두고 밖으로 보내지 않습니다. 화면과 무관한 순수 로직입니다. */
 import { LEVELS, type Level } from './course';
+import type { Style } from './motion';
 import { checkPack, clean, type Pack } from './pack';
 import { SUBJECT_IDS, type Subject } from './quiz';
 import { MOVES, type Moves } from './records';
 
-export interface Member { name: string; /** 아직 안 뛰었으면 null */ score: number | null; /** 결석 등으로 건너뜀 */ skip: boolean }
+export interface Member { name: string; /** 아직 안 뛰었으면 null */ score: number | null; /** 결석 등으로 건너뜀 */ skip: boolean; /** 움직임 방식. 온몸으로 하면 적지 않습니다 */ style?: Style }
 export interface Group { name: string; members: Member[] }
 export type Size = 'short' | 'normal';
 /** 무엇을 할지. subject 도 pack 도 없으면 stage 단계의 장애물 달리기 */
@@ -65,7 +66,7 @@ export function parseClass(text: string | null): Klass | null {
   try {
     const v = JSON.parse(text || 'null') as Klass | null; if (!v || !Array.isArray(v.groups)) return null;
     const num = (x: unknown) => (typeof x === 'number' && x >= 0 && Number.isFinite(x) ? Math.floor(x) : null), str = (x: unknown) => (typeof x === 'string' ? cut(x) : '');
-    const groups = v.groups.slice(0, MAX.groups).map((g, i): Group => ({ name: str(g.name) || `${i + 1}모둠`, members: g.members.slice(0, MAX.members).map((m) => ({ name: str(m.name), score: num(m.score), skip: m.skip === true })).filter((m) => m.name) })).filter((g) => g.members.length);
+    const groups = v.groups.slice(0, MAX.groups).map((g, i): Group => ({ name: str(g.name) || `${i + 1}모둠`, members: g.members.slice(0, MAX.members).map((m) => ({ name: str(m.name), score: num(m.score), skip: m.skip === true, ...(m.style === 'quiet' || m.style === 'chair' ? { style: m.style } : {}) })).filter((m) => m.name) })).filter((g) => g.members.length);
     if (!groups.length) return null;
     const k = newClass(groups), a = v.activity, p = a?.pack ? checkPack(a.pack) : null;
     k.activity = { stage: Math.min(LEVELS.length - 1, num(a?.stage) ?? 0), subject: SUBJECT_IDS.find((s) => s === a?.subject) ?? null, pack: p && !p.problem ? p.pack : null, size: a?.size === 'normal' ? 'normal' : 'short' };

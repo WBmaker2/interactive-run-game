@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ACTION, BOSS, DRILLS, LEVELS, Tempo, TEMPO, settled, SETTLE, sway, applyVerdict, buildCourse, judge, newTally, poseDeck, SPRINT, stars, TILE, totals, why, winner, wins, type Obstacle } from '../src/course';
-import { POSE_NAMES, zeroPoses, type Sample } from '../src/motion';
+import { ACTION, adapt, BOSS, DRILLS, LEVELS, Tempo, TEMPO, settled, SETTLE, sway, applyVerdict, buildCourse, judge, newTally, poseDeck, SPRINT, stars, TILE, totals, why, winner, wins, type Obstacle } from '../src/course';
+import { POSE_NAMES, POSES, zeroPoses, type PoseDef, type Sample } from '../src/motion';
 const zero = zeroPoses();
 const hist = (f: (t: number) => Partial<Sample>): Sample[] => Array.from({ length: 60 }, (_, i) => { const t = 4000 + i * 33; return { t, airborne: false, duck: false, low: false, lane: 0 as const, offset: 0, poses: zero, ...f(t) }; });
 const ob = (kind: Obstacle['kind'], pose?: 'Y'): Obstacle => ({ id: 0, kind, d: 0, pose });
@@ -160,5 +160,14 @@ describe('놓친 까닭', () => {
     expect(w('blockL', on(4500, 5400, { lane: -1 }))).toBe('wrong'); expect(w('blockL', on(4500, 5400, { offset: 0.4 }))).toBe('side'); expect(w('blockL', on(4200, 4500, { lane: 1 }))).toBe('back'); expect(w('blockL', on(5250, 5500, { lane: 1, offset: 1 }))).toBe('late');
     expect(w('bot', () => ({}), 4000)).toBe('early'); expect(w('bot', () => ({}), 5300)).toBe('late'); expect(w('bot', () => ({}))).toBe('none');
     expect(w('pose', on(4500, 5400, { poses: { ...zero, Y: 0.3 } }))).toBe('weak'); expect(why(ob('hurdle'), tc, [], NONE)).toBe('hidden');
+  });
+});
+describe('움직임 방식', () => {
+  it('앉아서 하면 다리를 쓰는 장애물이 바뀌고 자리는 그대로다', () => {
+    for (let seed = 0; seed < 30; seed++) LEVELS.forEach((lv) => buildCourse(lv, 'normal', seed).obstacles.forEach((o) => {
+      const c = adapt(o, 'chair'); expect(c.d).toBe(o.d); expect(['duckL', 'duckR']).not.toContain(ACTION[c.kind]); if (c.pose) expect((POSES[c.pose] as PoseDef).legs).toBeUndefined();
+      expect(adapt(o, 'full')).toEqual(o);
+    }));
+    const run = adapt({ id: 0, kind: 'sprint', d: 0, count: 3 }, 'quiet'); expect(judge(run, 5000, 5000, [], NONE)).toBe('good'); expect(judge({ ...run, count: 6 }, 5000, 4000, [], NONE)).toBe('perfect');
   });
 });

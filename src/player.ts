@@ -2,8 +2,9 @@
 import type * as THREE from 'three';
 import { Avatar } from './avatar';
 import * as audio from './audio';
-import { ACTION, BOSS, LATE, SPRINT, WATCH, applyVerdict, settled, judge, newTally, why, type Why, type Action, type Obstacle, type Verdict } from './course';
-import { flipArms, MotionTracker, POSES, T, type PoseDef, type PoseName } from './motion';
+import { ACTION, adapt, BOSS, goalOf, LATE, WATCH, applyVerdict, settled, judge, newTally, why, type Why, type Action, type Obstacle, type Verdict } from './course';
+import { EASY, flipArms, MotionTracker, POSES, T, type PoseDef, type PoseName, type Style } from './motion';
+import { cue as cueWord, miss as missWord } from './style';
 import { solution } from './quiz';
 import * as voice from './say';
 import { PoseEye, type Camera } from './pose';
@@ -15,14 +16,18 @@ const HINT: Record<Exclude<Why, 'none'>, string | Partial<Record<Action, string>
   early: '조금 빨랐어요!', late: '조금 늦었어요!', wrong: '반대쪽이에요!', side: '더 옆으로!', rose: '끝까지 앉아요!', back: '조금 더 버텨요!', hidden: '화면 안에서 해요!',
   weak: { jump: '더 높이!', pose: '모양을 더 크게!', run: '더 빨리 뛰어요!', duck: '더 낮게!', duckL: '더 낮게!', duckR: '더 낮게!' },
 };
-const hint = (w: Why, a: Action) => { if (w === 'none') return null; const h = HINT[w]; return typeof h === 'string' ? h : h[a] ?? null; };
+const hint = (w: Why, a: Action, s: Style) => { if (w === 'none') return null; const own = w === 'weak' ? (a === 'jump' || a === 'duck' || a === 'run' ? missWord(s, a, '') : '') : w === 'side' || w === 'rose' ? missWord(s, w, '') : ''; if (own) return own; const h = HINT[w]; return typeof h === 'string' ? h : h[a] ?? null; };
 export const NAMES = ['왼쪽 선수', '오른쪽 선수'];
 
-export function icon(a: Action | 'look', color = '#1c2250', pose: PoseName = 'Y', flip = false) {
+/** 움직임 방식에 맞는 그림 */
+export const sign = (s: Style, a: Action | 'look', color?: string, pose?: PoseName, flip?: boolean) =>
+  s !== 'full' && a === 'jump' ? icon('pose', color, 'Y') : s === 'chair' && a === 'duck' ? icon('bow', color) : s === 'chair' && a === 'run' ? icon('pump', color) : icon(a, color, pose, flip);
+export function icon(a: Action | 'look' | 'bow' | 'pump', color = '#1c2250', pose: PoseName = 'Y', flip = false) {
   const P: Record<string, string> = {
     run: 'M52 34L46 58M46 58L60 70L52 88M46 58L36 74L20 72M51 38L64 50L74 42M51 38L38 46L32 58', jump: 'M50 32V54M50 54L34 62L40 78M50 54L66 62L60 78M50 37L32 24M50 37L68 24M26 92H74',
     duck: 'M50 48V68M50 68L30 66L34 88M50 68L70 66L66 88M50 53L34 60M50 53L66 60', left: 'M84 50H22M44 26L20 50L44 74', right: 'M16 50H78M56 26L80 50L56 74', 
     duckL: 'M64 52V70M64 70L46 68L50 90M64 70L84 68L80 90M64 56L50 64M64 56L78 64M40 26H12M24 12L10 26L24 40', duckR: 'M36 52V70M36 70L54 68L50 90M36 70L16 68L20 90M36 56L50 64M36 56L22 64M60 26H88M76 12L90 26L76 40',
+    bow: 'M34 64L48 42M34 64H62M62 64V88M47 44L62 50L72 40M22 40V90M22 68H34', pump: 'M50 36V64M50 41L34 52L30 32M50 41L66 52L74 68M36 88L38 66H62L64 88',
     look: 'M8 50C26 22 74 22 92 50C74 78 26 78 8 50Z', punch: 'M40 36L36 60M36 60L48 74L46 90M36 60L26 74L16 88M40 40L76 38M40 41L52 54L58 46',
   };
   if (a === 'boss') a = 'punch';
@@ -31,7 +36,7 @@ export function icon(a: Action | 'look', color = '#1c2250', pose: PoseName = 'Y'
     const legs = d.legs === 'wide' ? 'M50 60L26 88M50 60L74 88' : d.legs === 'up' ? `M50 60V90M50 60L${50 + k0 * 20} 62L${50 + k0 * 14} 78` : 'M50 60L38 88M50 60L62 88'; const arm = (k: number, u: number, f: number) => { const x = 50 + k * (6 + Math.cos(u / 57.3) * 16), y = 38 - Math.sin(u / 57.3) * 16; return `M${50 + k * 4} 38L${x} ${y}L${x + k * Math.cos(f / 57.3) * 16} ${y - Math.sin(f / 57.3) * 16}`; };
     P.pose = `M50 36V60${legs}${arm(1, ru, rf)}${arm(-1, lu, lf)}`;
   }
-  const head: Record<string, [number, number]> = { run: [55, 22], jump: [50, 20], duck: [50, 36], punch: [43, 24], pose: [50, 24], duckL: [64, 40], duckR: [36, 40], look: [50, 50] }, h = head[a];
+  const head: Record<string, [number, number]> = { run: [55, 22], jump: [50, 20], duck: [50, 36], punch: [43, 24], pose: [50, 24], duckL: [64, 40], duckR: [36, 40], look: [50, 50], bow: [62, 32], pump: [50, 22] }, h = head[a];
   return `<svg viewBox="0 0 100 100" aria-hidden="true"><path d="${P[a]}" fill="none" stroke="${color}" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>${h ? `<circle cx="${h[0]}" cy="${h[1]}" r="9.5" fill="${color}"/>` : ''}</svg>`;
 }
 
@@ -42,6 +47,9 @@ export class Player {
   el = document.createElement('section');
   obstacles: Obstacle[] = []; tally = newTally();
   gestureHold = 0; gestureArmed = false; lostSince = 0;
+  get style() { return this.tracker.style; }
+  /** 바꾸면 기준 자세부터 다시 잡습니다. */
+  set style(s: Style) { this.tracker.style = s; this.tracker.resetCalibration(); }
   private start = { jumps: 0, squats: 0, steps: 0, punches: 0 };
   /** 이번 단계에서 움직인 횟수 */
   get moved() { const s = this.tracker.state, a = this.start; return { jumps: s.jumps - a.jumps, squats: s.squats - a.squats, steps: s.steps - a.steps, punches: s.punches - a.punches }; }
@@ -63,7 +71,7 @@ export class Player {
 
   /** 새 단계 시작. 대결에서도 두 선수가 똑같은 장애물을 만나도록 같은 코스를 받아 복사해 씁니다. */
   begin(obs: Obstacle[], speed: number) {
-    this.obstacles = obs.map((o) => ({ ...o })); this.tally = newTally(); this.pending = []; this.watch = null; this.hints = []; this.nextOb = 0; this.cueFor = -1; this.lostSince = 0; this.base = speed;
+    this.obstacles = obs.map((o) => adapt(o, this.style)); this.tally = newTally(); this.pending = []; this.watch = null; this.hints = []; this.nextOb = 0; this.cueFor = -1; this.lostSince = 0; this.base = speed;
     const s = this.tracker.state; this.lastSteps = s.steps; this.lastPunches = s.punches; this.start = { jumps: s.jumps, squats: s.squats, steps: s.steps, punches: s.punches };
     this.world.setCourse(this.obstacles, speed); this.drawScore();
   }
@@ -77,7 +85,8 @@ export class Player {
   step(now: number, dist: number, sp: number) {
     const obs = this.obstacles, st = this.tracker.state, stepped = st.steps - this.lastSteps; this.lastSteps = st.steps;
     const zone = obs.find((o) => o.kind === 'sprint' && !o.verdict && dist >= o.start! && dist <= o.d);
-    if (zone && stepped > 0) { zone.count = Math.min(SPRINT.perfect, zone.count! + stepped); audio.sfx.step(zone.count); }
+    if (zone && stepped > 0) { zone.count = Math.min(goalOf(zone), zone.count! + stepped); audio.sfx.step(zone.count); }
+    this.tracker.free = this.upcoming?.kind !== 'pose'; this.tracker.pumping = this.upcoming?.kind === 'sprint';
     const hits = st.punches - this.lastPunches, boss = obs.find((o) => o.kind === 'boss' && !o.verdict && dist >= o.start! && dist <= o.d); this.lastPunches = st.punches;
     if (boss && hits > 0) { boss.count = Math.min(boss.hp!, boss.count! + hits); this.world.hit(boss); audio.sfx.punch(); }
     while (this.nextOb < obs.length && (obs[this.nextOb].start ?? obs[this.nextOb].d) - dist < sp * 1.0) { const ob = obs[this.nextOb++]; this.pending.push({ ob, tc: now + ((ob.d - dist) / sp) * 1000 }); }
@@ -87,7 +96,7 @@ export class Player {
       if (v) { p.ob.verdict = v; this.settle(p.ob, v, p.tc); }
     }
     this.pending = this.pending.filter((p) => !p.ob.verdict);
-    if (this.watch) { const { ob, tc } = this.watch, h = hint(why(ob, tc, this.tracker.history, st.punchAt), ACTION[ob.kind]); if (h) { this.watch = null; this.hints.push(h); this.pop(h, '#ffffff'); } else if (now > tc + LATE + WATCH) this.watch = null; }
+    if (this.watch) { const { ob, tc } = this.watch, h = hint(why(ob, tc, this.tracker.history, st.punchAt), ACTION[ob.kind], this.style); if (h) { this.watch = null; this.hints.push(h); this.pop(h, '#ffffff'); } else if (now > tc + LATE + WATCH) this.watch = null; }
     const up = obs.find((o) => !o.verdict && o.d > dist - 1), cue = this.$('.cue');
     if (up?.quiz && (up.id > 0 || up.d - dist < sp * 6)) { // 퀴즈는 앞 문제를 지나자마자 크게 보여 줍니다.
       if (this.cueFor !== up.id) {
@@ -98,8 +107,8 @@ export class Player {
     } else if (up && !up.quiz && (up.start ?? up.d) - dist < sp * 1.75) {
       const wait = !settled(up, dist, this.base), key = up.id + (wait ? 0.5 : 0);
       if (this.cueFor !== key) {
-        this.cueFor = key; const a = ACTION[up.kind], [t, c] = wait ? ['잘 봐!', '#3b4270'] : LABEL[a], then = up.chain === 1 ? ACTION[obs[up.id + 1].kind] : null;
-        cue.innerHTML = icon(wait ? 'look' : a, '#fff', up.pose, up.flip) + (up.pose ? POSES[up.pose].label : a === 'run' || a === 'boss' ? `${t}<div class="dots">${'<i></i>'.repeat(up.hp ?? SPRINT.perfect)}</div>` : t) + (then ? `<div class="then">${icon(then, '#1c2250')}<span>그다음<br>${LABEL[then][0]}</span></div>` : ''); cue.style.background = c; cue.className = `cue on${a === 'boss' ? ' boss' : ''}`;
+        this.cueFor = key; const a = ACTION[up.kind], [full, c] = wait ? ['잘 봐!', '#3b4270'] : LABEL[a], t = wait ? full : cueWord(this.style, a, full), then = up.chain === 1 ? ACTION[obs[up.id + 1].kind] : null;
+        cue.innerHTML = sign(this.style, wait ? 'look' : a, '#fff', up.pose, up.flip) + (up.pose ? POSES[up.pose].label : a === 'run' || a === 'boss' ? `${t}<div class="dots">${'<i></i>'.repeat(up.hp ?? goalOf(up))}</div>` : t) + (then ? `<div class="then">${sign(this.style, then, '#1c2250')}<span>그다음<br>${cueWord(this.style, then, LABEL[then][0])}</span></div>` : ''); cue.style.background = c; cue.className = `cue on${a === 'boss' ? ' boss' : ''}`;
         if (!this.id) audio.sfx.cue();
       }
       if (up.count !== undefined) cue.querySelectorAll('.dots i').forEach((d, i) => d.classList.toggle('on', i < up.count!));
@@ -110,7 +119,7 @@ export class Player {
   private read(text: string | null) { if (text && !audio.muted && voice.enabled()) voice.say(text, audio.duck); }
   private settle(ob: Obstacle, v: Verdict, tc: number) {
     const gain = applyVerdict(this.tally, v, this.tracker.state.run, ob.kind === 'boss' ? BOSS.weight : 1); this.drawScore(); this.world.resolve(ob, v); this.onVerdict?.(v); if (ob.quiz && !this.id) this.read(voice.after(ob.quiz));
-    if (v === 'miss') { audio.sfx.miss(); const h = ob.quiz ? null : hint(why(ob, tc, this.tracker.history, this.tracker.state.punchAt), ACTION[ob.kind]); if (h) this.hints.push(h); else if (!ob.quiz && ob.kind !== 'boss') this.watch = { ob, tc }; this.pop(ob.quiz ? `정답은 ${solution(ob.quiz)}` : h ?? (ob.kind === 'boss' ? '대장이 버텼어요' : '아쉬워요'), '#ffffff'); return; }
+    if (v === 'miss') { audio.sfx.miss(); const h = ob.quiz ? null : hint(why(ob, tc, this.tracker.history, this.tracker.state.punchAt), ACTION[ob.kind], this.style); if (h) this.hints.push(h); else if (!ob.quiz && ob.kind !== 'boss') this.watch = { ob, tc }; this.pop(ob.quiz ? `정답은 ${solution(ob.quiz)}` : h ?? (ob.kind === 'boss' ? '대장이 버텼어요' : '아쉬워요'), '#ffffff'); return; }
     if (ob.kind === 'bot') audio.sfx.punch();
     if (ob.kind === 'boss') { audio.sfx[v === 'perfect' ? 'boom' : 'good'](); this.pop(`${v === 'perfect' ? '쓰러뜨렸다!' : '도망갔다!'} +${gain}`, v === 'perfect' ? '#ffd23f' : '#7df5df'); if (v === 'perfect') this.celebrate(60); return; }
     if (v === 'perfect') { audio.sfx.perfect(this.tally.combo); this.pop(`${ob.quiz ? '정답!' : '완벽!'} +${gain}`, '#ffd23f'); this.world.burst(this.world.player.position.clone().setY(1.6), 16); }
@@ -132,12 +141,12 @@ export class Player {
     const off = Math.sign(st.offset) * Math.max(0, Math.abs(st.offset) - T.dead); // 가운데 근처의 작은 흔들림은 무시
     const targetX = Math.max(-2.1, Math.min(2.1, off * 2.6)); this.px += ((playing || mode === 'count' ? targetX : 0) - this.px) * (1 - Math.exp(-dt * 14));
     const menu = ['title', 'pick', 'setup', 'intro', 'result', 'final'].includes(mode);
-    this.avatar.update({ world: show ? this.eye.world : null, run: st.run, airborne: st.airborne || this.jumpT >= 0, duck: st.duck, jumpY, dt, punch: st.punchAt, punchSide: st.punchSide, running: playing || mode === 'title', cadence: st.cadence, stepAt: st.stepAt, stepSide: st.stepSide });
+    this.avatar.update({ chair: this.style === 'chair', world: show ? this.eye.world : null, run: st.run, airborne: st.airborne || this.jumpT >= 0, duck: st.duck, jumpY, dt, punch: st.punchAt, punchSide: st.punchSide, running: playing || mode === 'title', cadence: st.cadence, stepAt: st.stepAt, stepSide: st.stepSide });
     this.avatar.group.position.y = 0.02;
     if (view === 'me') this.world.updateMe(this.eye.cutout, this.tracker.base, this.eye.aspect, this.eye.part === 'full' ? 0 : (this.eye.wide.w / this.eye.region.w - 1) * (this.id ? -1 : 1), this.px, st.offset, Math.max(0, jumpY - st.rise * 0.56));
     this.world.update({ dist: o.dist, dt: mode === 'paused' ? 0 : dt, time: now / 1000, px: this.px, jumpY, bodyH: view === 'fps' ? (st.duck ? 0.25 : 0.85) : this.avatar.height, view, speed: playing ? o.speed : 0, menu });
   }
-  private status() { const s = this.tracker.state; return !this.eye.landmarks ? '화면 안으로 들어와 주세요' : s.airborne ? '점프!' : s.duck ? '앉기' : s.lane ? (s.lane < 0 ? '왼쪽' : '오른쪽') : performance.now() - s.punchAt < 400 ? '펀치!' : s.run > 0.3 ? '달리는 중' : '서 있는 중'; }
+  private status() { const s = this.tracker.state, c = this.style === 'chair'; return !this.eye.landmarks ? '화면 안으로 들어와 주세요' : s.airborne ? (this.style === 'full' ? '점프!' : '만세!') : s.duck ? (c ? '숙이기' : '앉기') : s.lane ? (s.lane < 0 ? '왼쪽' : '오른쪽') : performance.now() - s.punchAt < 400 ? '펀치!' : s.run > 0.3 ? (c ? '팔 흔드는 중' : this.style === 'quiet' ? '걷는 중' : '달리는 중') : c ? '앉아 있는 중' : '서 있는 중'; }
 
   /** 내 모습과 관절선을 (x0, 0, w, h) 자리에 그립니다. */
   drawMirror(g: CanvasRenderingContext2D, x0: number, w: number, h: number, guide: boolean, hideRoom = false) {
@@ -149,7 +158,7 @@ export class Player {
     const b = this.tracker.base;
     if (b && !guide) { // 왼쪽·가운데·오른쪽 자리 안내선
       g.strokeStyle = 'rgb(255 255 255 / .75)'; g.setLineDash([8, 8]); g.lineWidth = 3;
-      for (const x of [-0.55, 0.55]) { const X = ox + (0.5 + (b.x + x * b.torso) / a) * dw; g.beginPath(); g.moveTo(X, 0); g.lineTo(X, h); g.stroke(); }
+      const gap = this.style === 'chair' ? T.lane / EASY.lean : T.lane, mid = this.style === 'chair' ? b.shX : b.x; for (const x of [-gap, gap]) { const X = ox + (0.5 + (mid + x * b.torso) / a) * dw; g.beginPath(); g.moveTo(X, 0); g.lineTo(X, h); g.stroke(); }
       g.setLineDash([]);
     }
     const lm = this.eye.landmarks;

@@ -126,3 +126,35 @@ describe('펀치', () => {
   it('양팔을 번갈아 빠르게 뻗으면 모두 센다 (1초에 세 번)', () => { expect(go([['out', 'guard', 10], ['guard', 'out', 10]], 6)).toBe(11); }); // 맨 처음은 이미 뻗은 채로 시작해 세지 않음
   it('팔을 옆으로 벌리거나 팔을 흔들며 뛰는 것은 펀치가 아니다', () => { expect(go([['down', 'down', 15], ['side', 'side', 15]])).toBe(0); expect(go([['run', 'down', 6], ['down', 'run', 6]], 8)).toBe(0); });
 });
+
+describe('앉아서, 조용히', () => {
+  /** 의자에 앉은 사람. 팔은 [오른손, 왼손] 의 자리(코 기준, 몸통 길이. x 는 바깥쪽 +, y 는 위 +) */
+  const sit = (o: { lean?: number; bow?: number; hands?: [[number, number], [number, number]] } = {}): Pt[] => {
+    const p = body({ upperOnly: true }), T = 0.2; for (let i = 0; i < 17; i++) { p[i].x -= ((o.lean ?? 0) * T) / A; p[i].y += (o.bow ?? 0) * T * (i < 11 ? 1 : 0.6); }
+    if (o.hands) o.hands.forEach(([x, y], k) => { const s = k ? -1 : 1, W = k ? 15 : 16, E = k ? 13 : 14, S = k ? 11 : 12; p[W] = { x: p[0].x - (s * x * T) / A, y: p[0].y - y * T, z: 0, visibility: 1 }; p[E] = { x: (p[S].x + p[W].x) / 2, y: (p[S].y + p[W].y) / 2, z: 0, visibility: 1 }; });
+    return p;
+  };
+  const start = (style: 'chair' | 'quiet', first = sit()) => { const m = new MotionTracker(); m.style = style; m.resetCalibration(); let t = 0; while (!m.base && t < 5000) m.calibrate(first, A, (t += 33)); const feed = (b: Pt[], n: number) => { for (let i = 0; i < n; i++) m.update(b, null, A, (t += 33)); return m.state; }; feed(first, 15); return { m, feed }; };
+  const UP: [[number, number], [number, number]] = [[0.4, 0.9], [0.4, 0.9]], HEAD: typeof UP = [[0.2, 0.15], [0.2, 0.15]], ARM: typeof UP = [[1.4, -0.75], [0.45, -1.7]];
+  it('만세는 점프처럼 한 번만 세고, 내렸다가 다시 들어야 또 센다', () => {
+    for (const s of ['chair', 'quiet'] as const) { const b = s === 'quiet' ? body() : sit(), { m, feed } = start(s, b), up = [...b]; sit({ hands: UP }).forEach((q, i) => { if (i > 12 && i < 17) up[i] = q; }); expect(feed(up, 5).airborne, s).toBe(true); expect(feed(up, 60).airborne).toBe(false); expect(m.state.jumps).toBe(1); feed(b, 10); feed(up, 5); expect(m.state.jumps).toBe(2); }
+  });
+  it('팔을 비스듬히 벌려 든 만세도 세고, 머리를 감싼 손은 만세로 세지 않는다', () => {
+    for (const h of [0.3, 0.45]) { const { feed } = start('chair'); expect(feed(sit({ hands: [[0.9, h], [0.9, h]] }), 5).airborne, String(h)).toBe(true); }
+    const { m, feed } = start('chair'); feed(sit({ hands: [[0.3, 0.35], [0.3, 0.35]] }), 20); expect(m.state).toMatchObject({ jumps: 0, low: true });
+  });
+  it('조용히 할 때는 진짜 점프를 세지 않고, 앉기는 그대로 읽는다', () => { const { m, feed } = start('quiet', body()); feed(body({ dy: 0.5 }), 10); expect(m.state).toMatchObject({ jumps: 0, airborne: false }); feed(body(), 20); expect(feed(body({ squat: 0.7 }), 8).low).toBe(true); });
+  it('숙이거나 머리를 감싸면 앉기, 기울이거나 한 팔을 뻗으면 옆으로', () => {
+    const { m, feed } = start('chair'), rest = () => feed(sit(), 15);
+    expect(feed(sit({ bow: 0.45 }), 8)).toMatchObject({ low: true, lane: 0 }); expect(rest().low).toBe(false);
+    expect(feed(sit({ hands: HEAD }), 10).low).toBe(true); expect(rest().low).toBe(false);
+    for (const k of [1, -1]) { expect(feed(sit({ lean: 0.35 * k }), 8)).toMatchObject({ lane: k, low: false }); expect(rest().lane).toBe(0); }
+    expect(feed(sit({ hands: ARM }), 8).lane).toBe(1); rest(); expect(feed(sit({ hands: [ARM[1], ARM[0]] }), 8).lane).toBe(-1); rest();
+    expect(feed(sit({ bow: 0.12, lean: 0.08 }), 20)).toMatchObject({ low: false, lane: 0, airborne: false }); expect(m.state.jumps).toBe(0);
+  });
+  it('조금밖에 못 숙이는 사람은 그 깊이에 맞추고, 모양 벽 앞에서는 팔 동작을 다르게 읽지 않는다', () => {
+    const a = start('chair'); a.feed(sit({ bow: 0.3 }), 12); a.feed(sit(), 10); expect(a.m.fitSquat()).toBeLessThan(1); a.m.fitSquat(true); expect(a.feed(sit({ bow: 0.22 }), 8).low).toBe(true);
+    const b = start('chair'); b.feed(sit({ hands: HEAD }), 10); b.m.fitSquat(); b.feed(sit(), 8); expect(b.m.fitSquat()).toBe(1);
+    b.m.free = false; expect(b.feed(sit({ hands: UP }), 10).airborne).toBe(false); b.feed(sit(), 8); expect(b.feed(sit({ hands: ARM }), 10).lane).toBe(0);
+  });
+});

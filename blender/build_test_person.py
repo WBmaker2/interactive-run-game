@@ -9,8 +9,9 @@ SIDE = os.environ.get('SIDE')  # 2인 대결용: 좌우로 점점 크게 비켜�
 MIX = os.environ.get('MIX')  # 연속·복합 동작: 4 점프 → 5.15 앉기, 8 앉아서 오른쪽, 11 앉아서 왼쪽, 13.5 오른쪽 → 14.65 점프
 STAND = os.environ.get('STAND')  # 앉지 않고 비켜서기만 하는 사람과 정말 앉는 사람 구분용. 3초부터 3초마다 (좌우, 앉은 정도, 몸 기울임, 뒤로 물러남)
 MOVES = ((-1, 0, 0, 0), (1, .25, .25, 0), (-1, .35, .40, 0), (1, .2, .3, .5), (-1, .65, .1, 0), (1, .8, 0, 0), (-1, 1, 0, 0), (1, 1.2, 0, 0))
+SEAT = os.environ.get('SEAT')  # 의자에 앉은 사람: 4 숙이기, 7 두 팔 위로, 9 오른쪽 기울이기, 11.2 왼쪽, 13.4 오른팔 옆으로, 15.6~19 팔 흔들기, 20·21 펀치, 22.2 머리 감싸기, 24.2 작은 움직임(아무 동작도 아님)
 AMPS = (.45, .6, .75, .9)
-FPS, DUR = (30, 9) if SOFT else (15, 19) if SIDE else (15, 17) if MIX else (15, 27) if STAND else (15, 30)
+FPS, DUR = (30, 9) if SOFT else (15, 19) if SIDE else (15, 17) if MIX else (15, 27) if STAND else (15, 26) if SEAT else (15, 30)
 LIFT, STEPS = (float(SOFT), 3.0) if SOFT else (.30, 2.6)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 S = bpy.context.scene
@@ -44,7 +45,20 @@ def ik(a, b, l1, l2, pole):
 def bump(t, a, b, e=.3):  # a~b 사이에서 1, 앞뒤 e초 부드럽게
     f = lambda x: max(0, min(1, x)) ** 2 * (3 - 2 * max(0, min(1, x)))
     return f((t - a) / e) * (1 - f((t - b + e) / e))
+def seated(t):
+    bow = .96 * bump(t, 4, 5.3, .4) + .2 * bump(t, 24.2, 25, .3); side = -.44 * bump(t, 9, 10.3, .4) + .44 * bump(t, 11.2, 12.5, .4) - .08 * bump(t, 24.4, 25.2, .3)
+    c = V((0, 0, .55)); u = V((math.sin(side), -math.sin(bow) * math.cos(side), math.cos(bow) * math.cos(side))); J = {'hip': c, 'ch': c + u * .46, 'u': u}
+    up, pump, tuck, out = bump(t, 7, 7.9), bump(t, 15.6, 19), bump(t, 22.2, 23.3), bump(t, 13.4, 14.7); pr, pl = bump(t, 20, 20.6, .15), bump(t, 21, 21.6, .15)
+    for s, k in (('R', -1), ('L', 1)):
+        J['sh' + s] = sh = J['ch'] + V((k * .185 * math.cos(side), 0, -k * .185 * math.sin(side))); J['hp' + s] = c + V((k * .095, 0, -.02))
+        J['kn' + s] = J['hp' + s] + V((k * .05, -.42, .0)); J['an' + s] = J['kn' + s] + V((0, .03, -.42))
+        w = V((k * .15, -.34, .62)).lerp(sh + V((k * .05, -.28, -.16 + .2 * k * math.sin(t * 3 * math.pi))), pump)
+        w = w.lerp(sh + V((k * .12, 0, .52)), up).lerp(sh + u * .27 + V((-k * .07, .0, .06)), tuck).lerp(sh + V((-k * .06, -.52, .02)), pr if s == 'R' else pl)
+        if s == 'R': w = w.lerp(sh + V((k * .54, 0, 0)), out)
+        J['wr' + s] = w; J['el' + s] = ik(sh, w, .28, .27, V((k * .6, .5, -.4)))
+    return J
 def pose(t):
+    if SEAT: return seated(t)
     if SIDE: t0, t = t, 0
     run = bump(t, 3, 99) if SOFT else bump(t, 4, 8); sq = bump(t, 13, 14.6, .35)
     jump = sum(max(0, 1 - ((t - c) / .3) ** 2) for c in (9.5, 11.5)) * .30
@@ -78,12 +92,18 @@ def put(t):
     torso.location = J['hip'].lerp(J['ch'], .5); chest.location = J['ch'] + V((0, 0, -.07)); hipb.location = J['hip']
     place(neck, J['ch'] + V((0, 0, .02)), J['ch'] + V((0, 0, .17)))
     for o, d in head: o.location = J['ch'] + V((0, -.02, .27)) + d
+    if SEAT:
+        q = J['u'].to_track_quat('Z', 'Y'); q = V((0, 0, 1)).rotation_difference(J['u']); place(neck, J['ch'] + J['u'] * .02, J['ch'] + J['u'] * .17)
+        for o in (torso, chest): o.rotation_mode = 'QUATERNION'; o.rotation_quaternion = q
+        for o, d in head: o.location = J['ch'] + q @ (V((0, -.02, .27)) + d); o.rotation_mode = 'QUATERNION'; o.rotation_quaternion = q
     for s in 'RL':
         place(L['ua' + s], J['sh' + s], J['el' + s]); place(L['fa' + s], J['el' + s], J['wr' + s]); L['sh' + s].location = J['sh' + s]; L['el' + s].location = J['el' + s]
         L['hand' + s].location = J['wr' + s] + (J['wr' + s] - J['el' + s]).normalized() * .06
         place(L['th' + s], J['hp' + s], J['kn' + s]); place(L['sn' + s], J['kn' + s], J['an' + s]); L['kn' + s].location = J['kn' + s]; L['ft' + s].location = J['an' + s] + V((0, -.07, -.035))
 bpy.ops.mesh.primitive_plane_add(size=12); add(bpy.context.object, mat('fl', (.35, .24, .15)))
 bpy.ops.mesh.primitive_plane_add(size=12, location=(0, 1.8, 3), rotation=(math.pi / 2, 0, 0)); add(bpy.context.object, mat('wl', (.55, .56, .52)))
+if SEAT:
+    for loc, sc in (((0, .05, .38), (.46, .46, .06)), ((0, .27, .68), (.42, .05, .5))): bpy.ops.mesh.primitive_cube_add(size=1, location=loc); bpy.context.object.scale = sc; bpy.context.object.data.materials.append(hair)
 cam = bpy.data.objects.new('c', bpy.data.cameras.new('c')); S.collection.objects.link(cam); cam.location = (0, -3.6, 1.15); cam.rotation_euler = (math.radians(89), 0, 0); cam.data.lens = 34; S.camera = cam
 for loc, e in (((-2, -3, 3.5), 160), ((2.5, -2, 2.5), 80)):
     l = bpy.data.lights.new('l', 'AREA'); l.energy = e; l.size = 2; o = bpy.data.objects.new('l', l); o.location = loc; S.collection.objects.link(o)

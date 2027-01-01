@@ -6,6 +6,11 @@ const M = { jumps: 1, squats: 2, steps: 3, punches: 4 };
 const make = (...g: string[][]) => newClass(makeGroups(g.map((members) => ({ name: '', members }))).groups);
 
 describe('수업용 모드', () => {
+  it('학생마다 고른 움직임 방식을 기억하고, 모르는 값은 버린다', () => {
+    const k = make(['가', '나', '다']); k.groups[0].members[0].style = 'chair'; const raw = JSON.parse(JSON.stringify(k)); raw.groups[0].members[1].style = 'fly';
+    const back = parseClass(JSON.stringify(raw))!; expect(back.groups[0].members.map((m) => m.style)).toEqual(['chair', undefined, undefined]);
+    restart(back); expect(makeGroups([{ name: '', members: ['나', '가'] }], back.groups).groups[0].members.map((m) => m.style)).toEqual([undefined, 'chair']);
+  });
   it('이름을 쉼표, 줄바꿈, 표에서 읽고 모둠에 고르게 나눈다', () => {
     expect(parseNames(' 가, 나\n다\t라\r\n\n,마 ')).toEqual(['가', '나', '다', '라', '마']); expect([...parseNames('가'.repeat(30))[0]]).toHaveLength(MAX.name);
     expect(deal(['1', '2', '3', '4', '5'], 2)).toEqual([['1', '3', '5'], ['2', '4']]);

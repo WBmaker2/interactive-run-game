@@ -192,3 +192,8 @@ body:not(.duo) .cue.boss { left: 27%; }
 @media (max-width: 640px) { .figure strong { right: -20px; } }
 .klass .small .btn { padding: 6px 14px 8px; font-size: 18px; box-shadow: 0 4px 0 var(--ink); } .klass .hint + .row { margin-top: 12px; }
 .review button { margin-left: 8px; border: 2px solid var(--ink); border-radius: 10px; background: #fff; padding: 1px 9px 3px; font-size: 16px; cursor: pointer; vertical-align: 3px; } .review button:hover { background: #fff3c4; }
+.how { display: block; margin-top: 8px; font-size: 17px; } .how select { font-size: 18px; margin-left: 6px; }
+.title .opts { gap: 0 24px; }
+.duo .spot { display: grid; grid-template-columns: auto 1fr; align-items: center; margin: 8px 0; } .duo .spot .meter, .duo .spot p { grid-column: 1 / -1; } .duo .spot p { margin: 0; }
+.duo .spot .how { grid-area: 1 / 2; justify-self: end; margin: 0; font-size: 0; } .duo .how select { padding: 4px 10px; }
+.duo .setup { font-size: 18px; }

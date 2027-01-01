@@ -1,5 +1,6 @@
 /** 사용자의 관절 방향을 그대로 따라 하는 3D 캐릭터. 뒤에서 보므로 내 오른팔 = 캐릭터 오른팔(화면 오른쪽)입니다. */
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Pt } from './motion';
 import type { Kit } from './world';
 
@@ -9,10 +10,22 @@ type Bone = 'uaR' | 'faR' | 'uaL' | 'faL' | 'thR' | 'shR' | 'thL' | 'shL' | 'tor
 const LINKS: Record<string, [number, number]> = { uaR: [12, 14], faR: [14, 16], uaL: [11, 13], faL: [13, 15], thR: [24, 26], shR: [26, 28], thL: [23, 25], shL: [25, 27] };
 const PARTS: Record<Bone, string> = { uaR: 'av_upperarm', uaL: 'av_upperarm', faR: 'av_forearm', faL: 'av_forearm', thR: 'av_thigh', thL: 'av_thigh', shR: 'av_shin', shL: 'av_shin', torso: 'av_torso', head: 'av_head' };
 
-export interface AvatarInput { world: Pt[] | null; run: number; airborne: boolean; duck: boolean; jumpY: number; dt: number; punch: number; punchSide: 'R' | 'L'; running: boolean; cadence: number; stepAt: number; stepSide: 'R' | 'L' }
+export interface AvatarInput { /** 의자에 앉아서 하면 날아다니는 의자를 탑니다 */ chair?: boolean; world: Pt[] | null; run: number; airborne: boolean; duck: boolean; jumpY: number; dt: number; punch: number; punchSide: 'R' | 'L'; running: boolean; cadence: number; stepAt: number; stepSide: 'R' | 'L' }
+
+/** 의자에 탔을 때의 골반 높이 */
+const SEAT = 0.74;
+/** 의자에 앉아서 하는 사람이 타는 날아다니는 의자. 원점은 골반 */
+function flyingChair() {
+  const g = new THREE.Group(), add = (geo: THREE.BufferGeometry, color: number, x: number, y: number, z: number, glow = 0) => { const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 0.5, emissive: color, emissiveIntensity: glow })); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
+  add(new RoundedBoxGeometry(0.62, 0.14, 0.6, 3, 0.06), 0xffd23f, 0, -0.16, -0.08); add(new RoundedBoxGeometry(0.58, 0.5, 0.1, 3, 0.05), 0x2f6bff, 0, 0.12, 0.27); // 방석, 등받이
+  add(new RoundedBoxGeometry(0.5, 0.06, 0.3, 3, 0.03), 0x1c2250, 0, -0.58, -0.5); // 발판
+  for (const k of [-1, 1]) { add(new THREE.CylinderGeometry(0.1, 0.15, 0.2, 20), 0x1c2250, k * 0.2, -0.32, 0.02); add(new THREE.CylinderGeometry(0.11, 0.02, 0.24, 20), 0x3ff0d8, k * 0.2, -0.53, 0.02, 0.9).castShadow = false; }
+  return g;
+}
 
 export class Avatar {
   group = new THREE.Group();
+  private seat = flyingChair();
   height = 0; // 골반 높이
   private dir = {} as Record<Bone, THREE.Vector3>;
   private mesh = {} as Record<Bone, THREE.Object3D>;
@@ -20,6 +33,7 @@ export class Avatar {
 
   /** paint: 재질 이름별 색(선수 구분용) */
   constructor(kit: Kit, paint: Record<string, number> = {}) {
+    this.seat.visible = false; this.group.add(this.seat);
     for (const b of Object.keys(PARTS) as Bone[]) {
       const m = kit.clone(PARTS[b]);
       m.traverse((o) => {
@@ -60,7 +74,7 @@ export class Avatar {
       const seen = (n: number) => (w[n].visibility ?? 1) > 0.45;
       const legsSeen = [25, 26, 27, 28].every(seen);
       // 정면 카메라로는 앞뒤 다리 움직임이 거의 안 보이므로, 달릴 때는 박자를 맞춘 달리기 동작을 쓰고 앉기·점프·대기 때 내 다리를 그대로 따릅니다.
-      const want = legsSeen && (i.duck || i.airborne || !i.running) ? 1 : 0;
+      const want = !i.chair && legsSeen && (i.duck || i.airborne || !i.running) ? 1 : 0;
       this.real += (want - this.real) * (1 - Math.exp(-dt * 10));
       for (const b of Object.keys(LINKS) as Bone[]) {
         const [p, q] = LINKS[b], leg = b.startsWith('th') || b.startsWith('sh');
@@ -74,6 +88,10 @@ export class Avatar {
       const ears = at(7, 0.3).add(at(8, 0.3)).multiplyScalar(0.5), sh = at(11, 0.3).add(at(12, 0.3)).multiplyScalar(0.5);
       target.head = ears.sub(sh).normalize(); target.head.z = THREE.MathUtils.clamp(target.head.z, -0.25, 0.15);
     }
+    if (i.chair) { // 다리는 의자에 앉은 모양으로 두고, 숙일 때는 머리를 감싸기만 해도 몸이 함께 숙여집니다.
+      for (const [s, k] of [['R', 1], ['L', -1]] as const) { target[`th${s}`] = new THREE.Vector3(k * 0.14, -0.12, -1); target[`sh${s}`] = new THREE.Vector3(0, -1, -0.12); }
+      target.torso.normalize().lerp(new THREE.Vector3(target.torso.x, 0.62, -0.78), this.crouch * 0.85); target.head.normalize().lerp(new THREE.Vector3(0, 0.6, -0.8), this.crouch * 0.6);
+    }
     const sincePunch = performance.now() - i.punch;
     if (sincePunch < 220) { target[`ua${i.punchSide}`] = new THREE.Vector3(0, 0.05, -1); target[`fa${i.punchSide}`] = new THREE.Vector3(0, 0.02, -1); }
 
@@ -85,9 +103,10 @@ export class Avatar {
     }
     // 두 발 중 낮은 발이 바닥에 닿도록 골반 높이를 정합니다. 앉으면 몸이 저절로 내려갑니다.
     const drop = (s: 'R' | 'L') => -(this.dir[`th${s}`].y * THIGH + this.dir[`sh${s}`].y * SHIN);
-    const h = Math.max(drop('R'), drop('L'), 0.28) + 0.04;
+    const h = i.chair ? SEAT + Math.sin(performance.now() / 420) * 0.02 : Math.max(drop('R'), drop('L'), 0.28) + 0.04;
     this.height += (h - this.height) * (1 - Math.exp(-dt * 26));
     const root = new THREE.Vector3(0, this.height + i.jumpY, 0);
+    this.seat.visible = !!i.chair; this.seat.position.copy(root);
     this.mesh.torso.position.copy(root);
     const tq = this.mesh.torso.quaternion;
     this.mesh.head.position.copy(new THREE.Vector3(0, 0.6, 0).applyQuaternion(tq).add(root));

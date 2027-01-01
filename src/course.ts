@@ -1,17 +1,26 @@
 /** 코스 생성과 판정·점수. 화면과 무관한 순수 로직입니다. */
 import type { Question } from './quiz';
-import { POSE_NAMES, type PoseName, type Sample } from './motion';
+import { POSE_NAMES, type PoseName, type Sample, type Style } from './motion';
 
 export type Action = 'jump' | 'duck' | 'left' | 'right' | 'pose' | 'punch' | 'run' | 'duckL' | 'duckR' | 'quiz' | 'boss';
 export type Kind = 'hurdle' | 'spikes' | 'gap' | 'blockL' | 'blockR' | 'face' | 'laser' | 'pose' | 'bot' | 'sprint' | 'lowL' | 'lowR' | 'quiz' | 'boss';
 export type Verdict = 'perfect' | 'good' | 'miss';
-export interface Obstacle { id: number; kind: Kind; d: number; pose?: PoseName; /** 포즈 좌우 뒤집기 */ flip?: boolean; /** 뛰기·대장 구간의 시작 위치와 구간 안에서 뛴 걸음(때린 펀치) 수 */ start?: number; count?: number; /** 대장 로봇을 쓰러뜨리는 데 필요한 펀치 수 */ hp?: number; /** 좌우로 움직이다가 가까이 와서 멈추는 벽 */ move?: boolean; /** 연속 장애물의 첫 번째 / 두 번째 */ chain?: 1 | 2; /** 정답 문의 문제 */ quiz?: Question; verdict?: Verdict }
+export interface Obstacle { id: number; kind: Kind; d: number; pose?: PoseName; /** 포즈 좌우 뒤집기 */ flip?: boolean; /** 뛰기·대장 구간의 시작 위치와 구간 안에서 뛴 걸음(때린 펀치) 수 */ start?: number; count?: number; /** 뛰기 구간에서 채울 걸음 수(없으면 SPRINT.perfect) */ goal?: number; /** 대장 로봇을 쓰러뜨리는 데 필요한 펀치 수 */ hp?: number; /** 좌우로 움직이다가 가까이 와서 멈추는 벽 */ move?: boolean; /** 연속 장애물의 첫 번째 / 두 번째 */ chain?: 1 | 2; /** 정답 문의 문제 */ quiz?: Question; verdict?: Verdict }
 /** lowL·lowR 은 막힌 쪽 이름입니다. lowL 은 왼쪽이 막혀 오른쪽 아래 구멍으로 지나갑니다. */
 export const ACTION: Record<Kind, Action> = {
   hurdle: 'jump', spikes: 'jump', gap: 'jump', blockL: 'right', blockR: 'left', face: 'duck', laser: 'duck', pose: 'pose', bot: 'punch', sprint: 'run', lowL: 'duckR', lowR: 'duckL', quiz: 'quiz', boss: 'boss',
 };
 /** 뛰기 미션: 정해진 시간 동안 제자리에서 뛴 걸음 수로 판정 */
-export const SPRINT = { seconds: 4.5, perfect: 8, good: 4 };
+export const SPRINT = { seconds: 4.5, perfect: 8, good: 4, /** 점프 없이 조용히 할 때 */ quiet: 6 };
+export const goalOf = (o: Obstacle) => o.goal ?? SPRINT.perfect;
+/** 다리를 쓰는 모양은 팔만 쓰는 모양으로 바꿉니다. */
+const ARMS_ONLY: Partial<Record<PoseName, PoseName>> = { STAR: 'SCARECROW', CRANE: 'T', HERO: 'TEAPOT' };
+/** 움직임 방식에 맞게 장애물을 바꿉니다. 자리는 그대로라 대결에서 서로 다른 방식으로 해도 같은 때에 만납니다. */
+export function adapt(o: Obstacle, style: Style): Obstacle {
+  const c = { ...o }; if (style === 'quiet' && c.kind === 'sprint') c.goal = SPRINT.quiet;
+  if (style === 'chair') { if (c.kind === 'lowL') c.kind = 'blockL'; else if (c.kind === 'lowR') c.kind = 'blockR'; if (c.pose && ARMS_ONLY[c.pose]) c.pose = ARMS_ONLY[c.pose]; }
+  return c;
+}
 /** 단계 끝의 대장 로봇: 4초 안에 hp 번 때리면 쓰러지고, 절반만 때려도 도망갑니다. 점수는 보통 장애물의 세 배 */
 export const BOSS = { seconds: 4, ready: 1.2, weight: 3 };
 export interface Level { name: string; sub: string; kinds: Kind[]; fresh: Kind[]; /** 뛰기 미션이 나오는 순서 */ sprints: number[]; /** 연속 장애물이 시작되는 순서 */ chains?: number[]; /** 옆으로 피하는 벽이 움직이는 비율 */ moving?: number; /** 마지막에 나오는 대장 로봇의 hp */ boss?: number; count: number; speed: number; every: number; theme: number }
@@ -120,8 +129,8 @@ export function judge(o: Obstacle, tc: number, now: number, hist: Sample[], punc
       return over ? (best >= 0.42 ? 'good' : 'miss') : null;
     }
     case 'run': {
-      if ((o.count ?? 0) >= SPRINT.perfect) return 'perfect';
-      return now >= tc ? ((o.count ?? 0) >= SPRINT.good ? 'good' : 'miss') : null;
+      const goal = goalOf(o); if ((o.count ?? 0) >= goal) return 'perfect';
+      return now >= tc ? ((o.count ?? 0) >= goal / 2 ? 'good' : 'miss') : null;
     }
     case 'boss': {
       if (o.count! >= o.hp!) return 'perfect';
