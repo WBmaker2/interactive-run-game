@@ -33,7 +33,9 @@ export class Player {
   el = document.createElement('section');
   obstacles: Obstacle[] = []; tally = newTally();
   gestureHold = 0; gestureArmed = false; lostSince = 0;
-  start = { jumps: 0, squats: 0, steps: 0 };
+  private start = { jumps: 0, squats: 0, steps: 0, punches: 0 };
+  /** 이번 단계에서 움직인 횟수 */
+  get moved() { const s = this.tracker.state, a = this.start; return { jumps: s.jumps - a.jumps, squats: s.squats - a.squats, steps: s.steps - a.steps, punches: s.punches - a.punches }; }
   px = 0; /** 판정이 날 때마다 부릅니다(자동 난이도) */ onVerdict: ((v: Verdict) => void) | null = null;
   /** 코스의 원래 속도. 움직이는 벽이 멈추는 자리는 이 속도로 정합니다. */ private base = 8;
   private pending: { ob: Obstacle; tc: number }[] = []; private nextOb = 0; private cueFor = -1; private lastSteps = 0; private jumpT = -1; private jumpSeen = -1e9;
@@ -51,7 +53,7 @@ export class Player {
   /** 새 단계 시작. 대결에서도 두 선수가 똑같은 장애물을 만나도록 같은 코스를 받아 복사해 씁니다. */
   begin(obs: Obstacle[], speed: number) {
     this.obstacles = obs.map((o) => ({ ...o })); this.tally = newTally(); this.pending = []; this.nextOb = 0; this.cueFor = -1; this.lostSince = 0; this.base = speed;
-    const s = this.tracker.state; this.lastSteps = s.steps; this.start = { jumps: s.jumps, squats: s.squats, steps: s.steps };
+    const s = this.tracker.state; this.lastSteps = s.steps; this.start = { jumps: s.jumps, squats: s.squats, steps: s.steps, punches: s.punches };
     this.world.setCourse(this.obstacles, speed); this.drawScore();
   }
   private drawScore() { this.$('.score strong').textContent = this.tally.score.toLocaleString(); this.$('.combo').textContent = this.tally.combo > 1 ? `${this.tally.combo} 콤보` : ''; }

@@ -7,6 +7,7 @@ import { ACTION, DRILLS, LEVELS, Tempo, buildCourse, poseDeck, stars, totals, wi
 import { icon, NAMES, Player } from './player';
 import { FIT } from './motion';
 import { Camera } from './pose';
+import { addDrill, addMoves, addStage, award, BADGE_IDS, BADGES, emptyRecords, MOVES, parseRecords, type Badge } from './records';
 import { createRenderer, Kit, type ViewMode } from './world';
 
 const $ = <E extends HTMLElement = HTMLElement>(s: string) => document.querySelector<E>(s)!;
@@ -32,6 +33,11 @@ let rounds: Round[] = [];
 let primary: (() => void) | null = null, countTimer = 0, turn = 0;
 let frames = { t: 0, n: 0, fps: 0 };
 const nextPose = poseDeck();
+/** 같은 주소(github.io)의 다른 앱과 섞이지 않도록 고유한 이름으로 저장합니다. */
+const KEY = 'sky-run-records';
+let records = parseRecords(store.get(KEY, ''));
+const saveRecords = () => { try { store.set(KEY, JSON.stringify(records)); } catch (e) { console.warn('기록을 저장하지 못했어요.', e); } };
+const today = () => new Date().toLocaleDateString('sv-SE'); // 2027-01-01 모양
 
 // ---------- 화면 ----------
 function screen(html: string, center = true, onPrimary: (() => void) | null = null) {
@@ -69,13 +75,33 @@ function title() {
   const best = store.get('best', '');
   screen(`<section class="title"><h1>하늘길 달리기</h1>
     <p class="lead">웹캠 앞에서 뛰고, 앉고, 피하세요. 화면 속 캐릭터가 내 동작을 그대로 따라 합니다.</p>
-    <div class="row"><button class="btn main" data-go>혼자 하기</button><button class="btn main" id="duo">둘이 대결하기</button><button class="btn" id="drills">동작 연습하기</button></div>
-    <div class="opts">${seg('from', '시작 단계', LEVELS.map((_, i) => [String(i), `${i + 1}단계`] as [string, string]), String(from), (v) => { from = Number(v); })}
+    <div class="row"><button class="btn main" data-go>혼자 하기</button><button class="btn main" id="duo">둘이 대결하기</button><button class="btn" id="drills">동작 연습하기</button><button class="btn" id="records">기록과 배지</button></div>
+    <div class="opts">${seg('from', '시작 단계', LEVELS.map((_, i) => [String(i), `${i + 1}단계${records.stages[i].stars ? `<small>${starLine(records.stages[i].stars)}</small>` : ''}`] as [string, string]), String(from), (v) => { from = Number(v); })}
     ${seg('view', '내 모습을 보여 주는 방식', VIEWS, view, (v) => void setView(v))}
     ${seg<Pace>('pace', '빠르기', [['easy', '천천히'], ['normal', '보통'], ['fast', '빠르게']], pace, (v) => { pace = v; store.set('pace', v); })}
     ${seg('auto', '내 실력에 맞춰 빠르기 조절 (혼자 할 때만)', [['1', '켜기'], ['0', '끄기']], auto ? '1' : '0', (v) => { auto = v === '1'; store.set('auto', v); })}</div>
     ${best ? `<p class="lead" style="margin:20px 0 0">혼자 하기 최고 점수 ${Number(best).toLocaleString()}점</p>` : ''}</section>`, false, () => void setup(1));
-  $('#duo').onclick = () => void setup(2); $('#drills').onclick = pick;
+  $('#duo').onclick = () => void setup(2); $('#drills').onclick = pick; $('#records').onclick = showRecords;
+}
+
+// ---------- 기록과 배지 ----------
+const starLine = (n: number) => `<span class="sl" role="img" aria-label="별 ${n}개"><b>${'★'.repeat(n)}</b>${'★'.repeat(3 - n)}</span>`;
+const medal = (b: Badge) => {
+  const art: Record<Badge, string> = { first: icon('run'), star3: '<em>★</em>', clean: '<em>0</em>', combo10: '<em>10</em>', combo20: '<em>20</em>', all: '<em>5</em>', allStars: '<em>15★</em>', jump100: icon('jump'), squat100: icon('duck'), step1000: '<em>1000</em>', drills: icon('pose'), duo: '<em>2인</em>' };
+  return `<span class="medal" aria-hidden="true">${art[b]}</span>`;
+};
+/** 결과 화면에 붙이는 새 배지 알림 */
+const freshBadges = (got: Badge[]) => (got.length ? `<div class="fresh"><strong>새 배지를 받았어요!</strong>${got.map((b) => `<div>${medal(b)}${BADGES[b].label}</div>`).join('')}</div>` : '');
+function showRecords() {
+  mode = 'pick'; const n = BADGE_IDS.filter((b) => records.badges[b]).length, best = Number(store.get('best', '0'));
+  screen(`<section class="panel records"><h2>기록과 배지</h2>
+    <table class="rounds"><tr><th>단계</th><th>별</th><th>최고 점수</th></tr>${LEVELS.map((l, i) => { const s = records.stages[i]; return `<tr><th>${i + 1}단계 ${l.name}</th><td>${starLine(s.stars)}</td><td>${s.score ? s.score.toLocaleString() : '아직 없음'}</td></tr>`; }).join('')}${best ? `<tr><th>한 번에 모은 최고 점수</th><td></td><td>${best.toLocaleString()}</td></tr>` : ''}</table>
+    <h3>지금까지 움직인 횟수</h3><div class="stats">${MOVES.map(([k, label, unit]) => `<div>${label}<strong>${records.moves[k].toLocaleString()}${unit}</strong></div>`).join('')}</div>
+    <h3>배지 ${BADGE_IDS.length}개 중 ${n}개</h3><div class="badges">${BADGE_IDS.map((b) => `<div class="${records.badges[b] ? 'got' : ''}">${medal(b)}<strong>${BADGES[b].label}</strong><small>${BADGES[b].how}</small><small>${records.badges[b] ? `${records.badges[b]!.replaceAll('-', '. ')}. 받음` : '아직 못 받음'}</small></div>`).join('')}</div>
+    <div class="row"><button class="btn main" id="home">처음으로</button><button class="btn" id="wipe">기록 지우기</button></div>
+    <p class="hint">기록은 이 브라우저에만 저장됩니다. 별과 점수는 혼자 할 때, 움직인 횟수는 혼자 할 때와 연습할 때 쌓입니다.</p></section>`);
+  $('#home').onclick = title;
+  $('#wipe').onclick = (e) => { const b = e.currentTarget as HTMLButtonElement; if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = '정말 지울까요? 되돌릴 수 없어요'; return; } records = emptyRecords(); saveRecords(); localStorage.removeItem('best'); showRecords(); };
 }
 
 /** 연습할 동작 고르기 */
@@ -94,8 +120,9 @@ function drillIntro() {
   $('#other').onclick = pick;
 }
 function drillResult() {
-  const p = players[0], t = p.tally, n = t.perfect + t.good, all = n + t.miss, d = DRILLS[drill!]; if (n === all) for (let k = 0; k < 3; k++) p.celebrate();
-  screen(`<section class="panel"><h2>${all}번 중 ${n}번 성공${n ? '!' : ''}</h2><div class="stats"><div>완벽<strong>${t.perfect}</strong></div><div>좋아요<strong>${t.good}</strong></div><div>아쉬움<strong>${t.miss}</strong></div></div>
+  const p = players[0]; addMoves(records, p.moved); addDrill(records, drill!, p.tally); const got = award(records, today()); saveRecords();
+  const t = p.tally, n = t.perfect + t.good, all = n + t.miss, d = DRILLS[drill!]; if (n === all) for (let k = 0; k < 3; k++) p.celebrate();
+  screen(`<section class="panel"><h2>${all}번 중 ${n}번 성공${n ? '!' : ''}</h2><div class="stats"><div>완벽<strong>${t.perfect}</strong></div><div>좋아요<strong>${t.good}</strong></div><div>아쉬움<strong>${t.miss}</strong></div></div>${freshBadges(got)}
     <p>${n === all ? '아주 잘했어요. 이제 다른 동작도 해 보세요.' : `${d.tip}.`}</p>
     <div class="row" style="margin-top:22px"><button class="btn main" data-go>한 번 더</button><button class="btn" id="other">다른 동작</button><button class="btn" id="home">처음으로</button></div><p class="hint">양손을 번쩍 들면 한 번 더 합니다.</p></section>`, true, () => play(0));
   $('#other').onclick = pick; $('#home').onclick = () => { cam.stop(); title(); };
@@ -180,7 +207,7 @@ function pause(msg = '잠깐 쉬는 중') {
   clearInterval(countTimer); $('#count').textContent = ''; mode = 'paused'; audio.stopMusic();
   const go = () => { screen(''); countdown(() => audio.startMusic(stage().theme)); };
   screen(`<section class="panel" style="max-width:560px"><h2>${msg}</h2><p>준비되면 ${duo() ? '두 사람 모두 ' : ''}양손을 번쩍 들거나 단추를 눌러 주세요.</p><div class="row" style="margin-top:22px"><button class="btn main" data-go>이어서 하기</button><button class="btn" id="home">그만하기</button></div></section>`, true, go);
-  $('#home').onclick = () => { cam.stop(); title(); };
+  $('#home').onclick = () => { if (!duo()) { addMoves(records, players[0].moved); saveRecords(); } cam.stop(); title(); }; // 중간에 그만두어도 움직인 횟수는 남깁니다.
 }
 
 function finishLevel() {
@@ -192,11 +219,12 @@ function finishLevel() {
   $('#again').onclick = () => { rounds.pop(); play(level); };
 }
 function soloResult(last: boolean, go: () => void) {
-  const p = players[0], t = p.tally, n = stars(t), s = p.tracker.state;
+  const p = players[0], t = p.tally, n = stars(t), s = p.moved, had = records.stages[level].score;
+  addMoves(records, s); const best = addStage(records, level, t) && had > 0, got = award(records, today(), { stage: t }); saveRecords();
   for (let k = 0; k < 3; k++) p.celebrate();
   screen(`<section class="panel"><h2>${level + 1}단계 완주!</h2><div class="stars" aria-label="별 ${n}개">${'<b>★</b>'.repeat(n)}${'★'.repeat(3 - n)}</div>
-    <div class="stats"><div>점수<strong>${t.score.toLocaleString()}</strong></div><div>완벽<strong>${t.perfect}</strong></div><div>좋아요<strong>${t.good}</strong></div><div>아쉬움<strong>${t.miss}</strong></div><div>최고 콤보<strong>${t.best}</strong></div>
-    <div>점프<strong>${s.jumps - p.start.jumps}회</strong></div><div>앉기<strong>${s.squats - p.start.squats}회</strong></div><div>발걸음<strong>${s.steps - p.start.steps}보</strong></div></div>
+    <div class="stats"><div>${best ? '최고 점수!' : '점수'}<strong>${t.score.toLocaleString()}</strong></div><div>완벽<strong>${t.perfect}</strong></div><div>좋아요<strong>${t.good}</strong></div><div>아쉬움<strong>${t.miss}</strong></div><div>최고 콤보<strong>${t.best}</strong></div>
+    <div>점프<strong>${s.jumps}회</strong></div><div>앉기<strong>${s.squats}회</strong></div><div>발걸음<strong>${s.steps}보</strong></div></div>${freshBadges(got)}
     <div class="row"><button class="btn main" data-go>${last ? '최종 결과 보기' : '다음 단계'}</button><button class="btn" id="again">다시 하기</button></div><p class="hint">양손을 번쩍 들어도 넘어갑니다. 숨을 고르고 천천히 하세요.</p></section>`, true, go);
 }
 const cheer = (w: Winner) => { for (let k = 0; k < 3; k++) players.forEach((p) => { if (w === null || w === p.id) p.celebrate(); }); };
@@ -214,11 +242,11 @@ function finale() {
   screen(`<section class="panel"><h2>${fresh ? '최고 기록이에요!' : from ? '끝까지 완주했어요!' : '모든 단계를 완주했어요!'}</h2><div class="stats"><div>이번 점수<strong>${total.toLocaleString()}</strong></div><div>최고 점수<strong>${best.toLocaleString()}</strong></div></div><p>가볍게 걸으면서 숨을 고르고, 다리와 어깨를 쭉 늘려 주세요.</p><div class="row" style="margin-top:22px"><button class="btn main" data-go>처음으로</button></div></section>`, true, () => { cam.stop(); title(); });
 }
 function duoFinale() {
-  const sum = totals(rounds), w = winner(sum), won = wins(rounds); cheer(w); audio.sfx.clear();
+  const sum = totals(rounds), w = winner(sum), won = wins(rounds), got = award(records, today(), { duo: true }); saveRecords(); cheer(w); audio.sfx.clear();
   const mark = (r: Round) => { const x = winner(r); return x === null ? '무승부' : `<span class="p${x}">${NAMES[x]}</span>`; };
   screen(`<section class="panel"><h2>${w === null ? '최종 무승부!' : `최종 승자는 ${NAMES[w]}!`}</h2>
     ${versus(sum, (i) => `이긴 단계 ${won[i]}개`)}
-    <table class="rounds"><tr><th>단계</th><th class="p0">${NAMES[0]}</th><th class="p1">${NAMES[1]}</th><th>승자</th></tr>${rounds.map((r, i) => `<tr><th>${from + i + 1}단계 ${LEVELS[from + i].name}</th><td>${r[0].toLocaleString()}</td><td>${r[1].toLocaleString()}</td><td>${mark(r)}</td></tr>`).join('')}</table>
+    <table class="rounds"><tr><th>단계</th><th class="p0">${NAMES[0]}</th><th class="p1">${NAMES[1]}</th><th>승자</th></tr>${rounds.map((r, i) => `<tr><th>${from + i + 1}단계 ${LEVELS[from + i].name}</th><td>${r[0].toLocaleString()}</td><td>${r[1].toLocaleString()}</td><td>${mark(r)}</td></tr>`).join('')}</table>${freshBadges(got)}
     <div class="row"><button class="btn main" id="rematch">다시 대결하기</button><button class="btn" id="home">처음으로</button></div></section>`); // 만세를 부르며 기뻐해도 결과가 넘어가지 않게 단추로만
   $('#rematch').onclick = () => { rounds = []; intro(from); };
   $('#home').onclick = () => { cam.stop(); title(); };

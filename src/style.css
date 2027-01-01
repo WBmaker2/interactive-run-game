@@ -127,3 +127,19 @@ button.move:hover { background: #fff3c4; }
 .rounds th, .rounds td { border-top: 3px solid var(--ink); padding: 7px 6px 8px; text-align: center; font-weight: 400; }
 .rounds th:first-child { text-align: left; }
 @media (max-width: 760px) { .duo #bar { width: 88vw; margin-left: -44vw; } .duo .score { top: 108px; } .duo .cue { top: 190px; width: 112px; font-size: 24px; } }
+
+/* ---------- 기록과 배지 ---------- */
+h3 { font: 400 26px/1.2 var(--display); margin: 18px 0 8px; }
+.sl { color: #b9b5a8; letter-spacing: .06em; } .sl b { color: #e58a00; font-weight: 400; }
+.seg button small { display: block; font-size: 15px; line-height: 1; }
+.seg button[aria-pressed=true] .sl b { color: var(--sun); } .seg button[aria-pressed=true] .sl { color: #6a71a0; }
+.records .stats { margin: 8px 0 4px; }
+.badges { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-bottom: 24px; }
+.badges > div { border: 3px dashed #a9a697; border-radius: 18px; padding: 12px 8px; text-align: center; color: #5d5f74; }
+.badges > .got { border: 4px solid var(--ink); background: #fff; color: var(--ink); }
+.badges strong { display: block; font-weight: 400; font-size: 20px; margin-top: 6px; } .badges small { display: block; font-size: 15px; line-height: 1.35; }
+.medal { display: inline-grid; place-items: center; width: 72px; height: 72px; border: 4px solid var(--ink); border-radius: 50%; background: var(--sun); }
+.medal svg { width: 52px; height: 52px; } .medal em { font: 400 24px/1 var(--display); color: var(--ink); }
+.badges > :not(.got) .medal { background: #e4e1d6; opacity: .45; }
+.fresh { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; border: 4px solid var(--ink); border-radius: 18px; background: #fff3c4; padding: 12px 16px; margin: 0 0 22px; }
+.fresh > strong { font: 400 24px/1.2 var(--display); flex-basis: 100%; } .fresh > div { display: flex; align-items: center; gap: 8px; font-size: 20px; } .fresh .medal { width: 56px; height: 56px; } .fresh .medal svg { width: 40px; height: 40px; } .fresh .medal em { font-size: 18px; }
