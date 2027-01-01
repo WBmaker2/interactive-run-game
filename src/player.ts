@@ -34,7 +34,8 @@ export class Player {
   obstacles: Obstacle[] = []; tally = newTally();
   gestureHold = 0; gestureArmed = false; lostSince = 0;
   start = { jumps: 0, squats: 0, steps: 0 };
-  px = 0;
+  px = 0; /** 판정이 날 때마다 부릅니다(자동 난이도) */ onVerdict: ((v: Verdict) => void) | null = null;
+  /** 코스의 원래 속도. 움직이는 벽이 멈추는 자리는 이 속도로 정합니다. */ private base = 8;
   private pending: { ob: Obstacle; tc: number }[] = []; private nextOb = 0; private cueFor = -1; private lastSteps = 0; private jumpT = -1; private jumpSeen = -1e9;
 
   constructor(readonly id: number, private cam: Camera, renderer: THREE.WebGLRenderer, kit: Kit) {
@@ -49,7 +50,7 @@ export class Player {
 
   /** 새 단계 시작. 대결에서도 두 선수가 똑같은 장애물을 만나도록 같은 코스를 받아 복사해 씁니다. */
   begin(obs: Obstacle[], speed: number) {
-    this.obstacles = obs.map((o) => ({ ...o })); this.tally = newTally(); this.pending = []; this.nextOb = 0; this.cueFor = -1; this.lostSince = 0;
+    this.obstacles = obs.map((o) => ({ ...o })); this.tally = newTally(); this.pending = []; this.nextOb = 0; this.cueFor = -1; this.lostSince = 0; this.base = speed;
     const s = this.tracker.state; this.lastSteps = s.steps; this.start = { jumps: s.jumps, squats: s.squats, steps: s.steps };
     this.world.setCourse(this.obstacles, speed); this.drawScore();
   }
@@ -57,6 +58,8 @@ export class Player {
   private pop(text: string, color: string) { const p = this.$('.pop'); p.textContent = text; p.style.color = color; p.className = 'pop'; void p.offsetWidth; p.className = 'pop on'; }
   celebrate(n = 40) { this.world.burst(this.world.player.position.clone().setY(2.4), n); }
 
+  /** 아직 지나지 않은 다음 장애물 */
+  get upcoming() { return this.obstacles.find((o) => !o.verdict); }
   /** 장애물 판정과 안내 */
   step(now: number, dist: number, sp: number) {
     const obs = this.obstacles, st = this.tracker.state, stepped = st.steps - this.lastSteps; this.lastSteps = st.steps;
@@ -71,7 +74,7 @@ export class Player {
     this.pending = this.pending.filter((p) => !p.ob.verdict);
     const up = obs.find((o) => !o.verdict && o.d > dist - 1), cue = this.$('.cue');
     if (up && (up.start ?? up.d) - dist < sp * 1.75) {
-      const wait = !settled(up, dist, sp), key = up.id + (wait ? 0.5 : 0);
+      const wait = !settled(up, dist, this.base), key = up.id + (wait ? 0.5 : 0);
       if (this.cueFor !== key) {
         this.cueFor = key; const a = ACTION[up.kind], [t, c] = wait ? ['잘 봐!', '#3b4270'] : LABEL[a], then = up.chain === 1 ? ACTION[obs[up.id + 1].kind] : null;
         cue.innerHTML = icon(wait ? 'look' : a, '#fff', up.pose, up.flip) + (up.pose ? POSES[up.pose].label : a === 'run' ? `${t}<div class="dots">${'<i></i>'.repeat(SPRINT.perfect)}</div>` : t) + (then ? `<div class="then">${icon(then, '#1c2250')}<span>그다음<br>${LABEL[then][0]}</span></div>` : ''); cue.style.background = c; cue.className = 'cue on';
@@ -82,7 +85,7 @@ export class Player {
     this.$('.run b').style.width = `${st.run * 100}%`;
   }
   private settle(ob: Obstacle, v: Verdict) {
-    const gain = applyVerdict(this.tally, v, this.tracker.state.run); this.drawScore(); this.world.resolve(ob, v);
+    const gain = applyVerdict(this.tally, v, this.tracker.state.run); this.drawScore(); this.world.resolve(ob, v); this.onVerdict?.(v);
     if (v === 'miss') { audio.sfx.miss(); const h = this.tracker.history, half = ACTION[ob.kind].startsWith('duck') && !h.some((s) => s.low && s.t > h.at(-1)!.t - 420); this.pop(half ? '더 낮게!' : '아쉬워요', '#ffffff'); return; }
     if (ob.kind === 'bot') audio.sfx.punch();
     if (v === 'perfect') { audio.sfx.perfect(this.tally.combo); this.pop(`완벽! +${gain}`, '#ffd23f'); this.world.burst(this.world.player.position.clone().setY(1.6), 16); }
@@ -93,7 +96,7 @@ export class Player {
   render(o: { now: number; dt: number; dist: number; speed: number; view: ViewMode; mode: string; hideRoom: boolean }) {
     const { now, dt, mode, view } = o, st = this.tracker.state, playing = mode === 'play';
     if (!st.visible) { st.airborne = false; st.duck = false; }
-    const mir = this.$('.mirror'), show = !['title', 'setup'].includes(mode); mir.hidden = !show;
+    const mir = this.$('.mirror'), show = !['title', 'pick', 'setup'].includes(mode); mir.hidden = !show;
     if (show) {
       const c = this.$<HTMLCanvasElement>('.mirror canvas'), h = this.eye.part === 'full' ? 360 : 600; if (c.height !== h) c.height = h;
       const g = c.getContext('2d')!; g.clearRect(0, 0, c.width, c.height); this.drawMirror(g, 0, c.width, c.height, false, o.hideRoom); mir.lastElementChild!.textContent = this.status();
@@ -103,7 +106,7 @@ export class Player {
     const arc = this.jumpT >= 0 ? 4 * 1.2 * (this.jumpT / 0.68) * (1 - this.jumpT / 0.68) : 0, jumpY = Math.max(arc, st.airborne ? st.rise * 0.5 : 0);
     const off = Math.sign(st.offset) * Math.max(0, Math.abs(st.offset) - T.dead); // 가운데 근처의 작은 흔들림은 무시
     const targetX = Math.max(-2.1, Math.min(2.1, off * 2.6)); this.px += ((playing || mode === 'count' ? targetX : 0) - this.px) * (1 - Math.exp(-dt * 14));
-    const menu = ['title', 'setup', 'intro', 'result', 'final'].includes(mode);
+    const menu = ['title', 'pick', 'setup', 'intro', 'result', 'final'].includes(mode);
     this.avatar.update({ world: show ? this.eye.world : null, run: st.run, airborne: st.airborne || this.jumpT >= 0, duck: st.duck, jumpY, dt, punch: st.punchAt, punchSide: st.punchSide, running: playing || mode === 'title', cadence: st.cadence, stepAt: st.stepAt, stepSide: st.stepSide });
     this.avatar.group.position.y = 0.02;
     if (view === 'me') this.world.updateMe(this.eye.cutout, this.tracker.base, this.eye.aspect, this.eye.part === 'full' ? 0 : (this.eye.wide.w / this.eye.region.w - 1) * (this.id ? -1 : 1), this.px, st.offset, Math.max(0, jumpY - st.rise * 0.56));

@@ -42,6 +42,8 @@ export interface MotionState extends Sample {
 export const T = {
   /** 발목이 보일 때 / 안 보일 때 점프로 인정하는 어깨 상승량(몸통 길이 기준) */ jump: 0.2, jumpNoFeet: 0.26, foot: 0.13, jumpExit: 0.1, jumpMaxMs: 800, center: 0.3, dead: 0.15, duck: 0.32, duckExit: 0.2, /** '제대로 앉음': 어깨와 엉덩이가 함께 내려온 정도 */ low: 0.45, lowHip: 0.3, lane: 0.55, laneExit: 0.33, /** 옆으로 나가 안 보여도 비킨 것으로 이어 주는 시간 */ outMs: 1800, /** 걸음으로 인정하는 양발 높이 차이(발목 절반 + 무릎) */ step: 0.07,
 };
+/** 개인별 앉기 기준: 시작할 때 앉아 본 깊이의 ratio 만큼만 앉으면 인정합니다. 기본값(T.low)보다 엄격해지지 않고, 무릎만 굽힌 정도(0.38)가 통과할 만큼 느슨해지지도 않습니다. */
+export const FIT = { /** 앉아 보기로 인정하는 깊이 */ sh: 0.48, hip: 0.3, /** 이만큼도 못 앉으면 기본 기준을 씁니다 */ least: 0.42, leastHip: 0.25, ratio: 0.8, minLow: 0.385, minHip: 0.24, holdMs: 200, waitMs: 15000 };
 const I = { nose: 0, shL: 11, shR: 12, elL: 13, elR: 14, wrL: 15, wrR: 16, hipL: 23, hipR: 24, knL: 25, knR: 26, anL: 27, anR: 28 };
 const vis = (p?: Pt) => (p?.visibility ?? 1) > 0.5;
 const deg = 180 / Math.PI;
@@ -116,7 +118,33 @@ export class MotionTracker {
   offCenter = 0;
   private calib: { t: number; b: Body }[] = [];
 
-  resetCalibration() { this.base = null; this.calib = []; }
+  /** 이 사람의 앉기 기준과, 지금까지 앉아 본 깊이 */
+  need = { low: T.low, hip: T.lowHip };
+  squat = { sh: 0, hip: 0, done: false };
+  private deep: { t: number; sh: number; hip: number }[] = [];
+
+  resetCalibration() { this.base = null; this.calib = []; this.need = { low: T.low, hip: T.lowHip }; this.squat = { sh: 0, hip: 0, done: false }; this.deep = []; }
+
+  /** 앉아 보기: 충분히 앉았다가 일어나면 그 깊이로 기준을 맞춥니다. giveUp 이면 지금까지 본 것으로 끝냅니다. 0~1 진행률 */
+  fitSquat(giveUp = false): number {
+    const q = this.squat; if (q.done) return 1;
+    const deep = q.sh >= FIT.sh && q.hip >= FIT.hip, enough = q.sh >= FIT.least && q.hip >= FIT.leastHip;
+    if ((deep && !this.state.duck) || giveUp) {
+      q.done = true;
+      if (enough) this.need = { low: clamp(q.sh * FIT.ratio, FIT.minLow, T.low), hip: clamp(q.hip * FIT.ratio, FIT.minHip, T.lowHip) };
+      return 1;
+    }
+    return clamp(Math.min(q.sh / FIT.sh, q.hip / FIT.hip), 0, 1) * 0.9;
+  }
+  /** 잠깐 스친 깊이가 아니라 holdMs 동안 유지한 깊이만 셉니다. 엉덩이가 안 보이면 어깨로만 봅니다. */
+  private measureSquat(t: number, sh: number, hip: number) {
+    if (this.squat.done) return;
+    this.deep.push({ t, sh, hip }); while (this.deep.length > 1 && t - this.deep[1].t >= FIT.holdMs) this.deep.shift();
+    if (t - this.deep[0].t < FIT.holdMs) return;
+    const s = Math.min(...this.deep.map((v) => v.sh)), h = Math.min(...this.deep.map((v) => v.hip));
+    const depth = (a: number, b: number) => Math.min(a / FIT.sh, b / FIT.hip); // 허리만 숙인 것이 앉기를 가리지 않게 둘 중 덜 내려간 쪽으로 견줍니다.
+    if (depth(s, h) > depth(this.squat.sh, this.squat.hip)) { this.squat.sh = s; this.squat.hip = h; }
+  }
 
   /** 준비 자세를 일정 시간 유지하면 기준 자세를 잡습니다. 0~1 진행률을 돌려줍니다. */
   calibrate(lm: Pt[] | null, aspect: number, t: number, holdMs = 1800): number {
@@ -159,7 +187,9 @@ export class MotionTracker {
       st.duck = false; // 일어난 직후에는 선 자세를 '평소 높이'로 삼아, 일어서는 동작을 점프로 세지 않습니다.
       this.recent = Array.from({ length: 12 }, (_, i) => ({ t: t - (11 - i) * 33, sh: base.sh, hip: base.hip, foot: base.foot, width: s.width }));
     }
-    st.low = st.duck && -rise > T.low && (!s.hips || (s.hip - base.hip) / base.torso > T.lowHip);
+    const hipDown = s.hips ? (s.hip - base.hip) / base.torso : Infinity;
+    this.measureSquat(t, -rise, hipDown);
+    st.low = st.duck && -rise > this.need.low && hipDown > this.need.hip;
     if (st.duck) this.duckSince ||= t; else this.duckSince = 0;
 
     st.offset = (s.x - base.x) / base.torso;

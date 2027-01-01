@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ACTION, LEVELS, settled, SETTLE, sway, applyVerdict, buildCourse, judge, newTally, poseDeck, SPRINT, stars, TILE, totals, winner, wins, type Obstacle } from '../src/course';
+import { ACTION, DRILLS, LEVELS, Tempo, TEMPO, settled, SETTLE, sway, applyVerdict, buildCourse, judge, newTally, poseDeck, SPRINT, stars, TILE, totals, winner, wins, type Obstacle } from '../src/course';
 import { POSE_NAMES, zeroPoses, type Sample } from '../src/motion';
 const zero = zeroPoses();
 const hist = (f: (t: number) => Partial<Sample>): Sample[] => Array.from({ length: 60 }, (_, i) => { const t = 4000 + i * 33; return { t, airborne: false, duck: false, low: false, lane: 0 as const, offset: 0, poses: zero, ...f(t) }; });
@@ -104,5 +104,30 @@ describe('2인 대결', () => {
     const rounds: [number, number][] = [[500, 400], [500, 400], [500, 400], [0, 900], [300, 300]];
     expect(rounds.map(winner)).toEqual([0, 0, 0, 1, null]); expect(wins(rounds)).toEqual([3, 1]);
     expect(totals(rounds)).toEqual([1800, 2400]); expect(winner(totals(rounds))).toBe(1);
+  });
+});
+
+describe('자동 난이도', () => {
+  const run = (v: ('perfect' | 'good' | 'miss')[], t = new Tempo()) => { v.forEach((x) => t.note(x)); return t; };
+  it('잘하면 조금씩 빨라지고, 연달아 놓치면 느려지며, 정해진 범위를 넘지 않는다', () => {
+    expect(run(['perfect', 'perfect', 'perfect']).rate).toBe(1); expect(run(Array(6).fill('perfect')).rate).toBeCloseTo(1.06);
+    expect(run(['miss']).rate).toBe(1); expect(run(['miss', 'miss']).rate).toBeCloseTo(0.95);
+    expect(run(Array(99).fill('perfect')).rate).toBe(TEMPO.max); expect(run(Array(99).fill('miss')).rate).toBe(TEMPO.min);
+    expect(run(['perfect', 'miss', 'perfect', 'perfect', 'miss', 'perfect', 'perfect']).rate).toBe(1); // 적당히 어려우면 그대로
+  });
+  it('다음 단계에는 절반만 이어 가고, 빠듯한 장애물 앞에서는 더 빨라지지 않는다', () => {
+    const t = run(Array(99).fill('perfect')), o = ob('hurdle'); expect(t.at(o)).toBe(TEMPO.max);
+    for (const x of [{ ...o, chain: 1 as const }, { ...o, chain: 2 as const }, { ...o, move: true }, ob('sprint')]) expect(t.at(x)).toBe(1);
+    t.next(); expect(t.rate).toBeCloseTo(1.1); const s = run(Array(99).fill('miss')); expect(s.at({ ...o, chain: 1 })).toBe(TEMPO.min);
+  });
+});
+describe('동작 연습', () => {
+  it('고른 동작만 나오는 코스를 만든다', () => {
+    for (const d of Object.values(DRILLS)) for (const pace of ['easy', 'normal', 'fast'] as const) for (let seed = 0; seed < 30; seed++) {
+      const { obstacles: o, speed } = buildCourse(d.level, pace, seed); expect(o).toHaveLength(d.level.count);
+      o.forEach((v, i) => { expect(d.level.kinds).toContain(v.kind); if (i) expect(((v.start ?? v.d) - o[i - 1].d) / speed).toBeGreaterThan(1); });
+    }
+    const c = (k: keyof typeof DRILLS) => buildCourse(DRILLS[k].level, 'normal', 3).obstacles;
+    expect(c('chain').every((v) => v.chain)).toBe(true); expect(c('moving').every((v) => v.move)).toBe(true);
   });
 });

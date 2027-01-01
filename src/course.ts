@@ -71,7 +71,7 @@ export function buildCourse(level: Level, pace: Pace, seed: number, nextPose?: (
       if (!bag.length) bag = level.kinds.map((k) => ({ k, o: r() })).sort((a, b) => a.o - b.o).map((x) => x.k);
       const bad = (k: Kind) => prev.length === 2 && prev[0] === prev[1] && prev[0] === ACTION[k];
       const at = Math.max(0, bag.findIndex((k) => !bad(k)));
-      kind = bad(bag[at]) ? level.kinds.find((k) => !bad(k))! : bag.splice(at, 1)[0];
+      kind = (bad(bag[at]) && level.kinds.find((k) => !bad(k))) || bag.splice(at, 1)[0]; // 한 동작만 연습할 때는 이어져도 됩니다.
     }
     const side = kind === 'blockL' || kind === 'blockR', move = side && !chain && !!level.moving && (i < level.fresh.length || r() < level.moving);
     if (i < level.fresh.length && level.moving && side) kind = r() < 0.5 ? 'blockL' : 'blockR';
@@ -139,6 +139,40 @@ export function stars(t: Tally): number {
   const acc = n ? (t.perfect + t.good * 0.7) / n : 0;
   return acc >= 0.88 ? 3 : acc >= 0.6 ? 2 : acc >= 0.25 ? 1 : 0;
 }
+
+/** 자동 난이도(혼자 할 때만): 최근 성공률에 따라 달리는 속도를 조금씩 바꿉니다. 장애물 자리는 그대로라 속도가 오르면 장애물 사이 시간도 짧아집니다. */
+export const TEMPO = { min: 0.8, max: 1.2, up: 0.02, down: 0.05, window: 6 };
+export class Tempo {
+  rate = 1;
+  private recent: number[] = [];
+  note(v: Verdict) {
+    const last = this.recent.at(-1);
+    this.recent.push(v === 'perfect' ? 1 : v === 'good' ? 0.7 : 0); if (this.recent.length > TEMPO.window) this.recent.shift();
+    const n = this.recent.length, acc = this.recent.reduce((a, b) => a + b, 0) / n;
+    if (v === 'miss') { if (last === 0 || (n >= 4 && acc < 0.6)) this.rate = Math.max(TEMPO.min, this.rate - TEMPO.down); }
+    else if (n >= 4 && acc >= 0.85) this.rate = Math.min(TEMPO.max, this.rate + TEMPO.up);
+  }
+  /** 다음 단계는 그 자체로 빨라지므로, 바뀐 만큼의 절반만 이어 갑니다. */
+  next() { this.rate = 1 + (this.rate - 1) / 2; this.recent = []; }
+  /** 다음 장애물 앞에서 쓸 속도 배율. 연속 장애물, 뛰기 구간, 움직이는 벽은 시간이 빠듯해 더 빨라지지 않게 합니다. */
+  at(next?: Obstacle) { return next && (next.chain || next.move || next.kind === 'sprint') ? Math.min(1, this.rate) : this.rate; }
+}
+
+/** 동작 하나만 골라 천천히 연습하는 짧은 코스 */
+export type Drill = 'jump' | 'duck' | 'side' | 'low' | 'pose' | 'punch' | 'run' | 'chain' | 'moving';
+export interface Practice { label: string; tip: string; level: Level }
+const drill = (label: string, tip: string, kinds: Kind[], theme: number, more: Partial<Level> = {}): Practice => ({ label, tip, level: { name: label, sub: tip, kinds, fresh: [], sprints: [], count: 8, speed: 8, every: 3, theme, ...more } });
+export const DRILLS: Record<Drill, Practice> = {
+  jump: drill('점프', '장애물이 발 앞에 왔을 때 두 발로 함께 뛰어요', ['hurdle', 'spikes', 'gap'], 0),
+  duck: drill('앉기', '지나갈 때까지 엉덩이를 낮추고 있어요', ['face', 'laser'], 1),
+  side: drill('옆으로 피하기', '화살표 쪽으로 크게 한 걸음 옮겼다가 가운데로 돌아와요', ['blockL', 'blockR'], 0),
+  low: drill('위가 막힌 벽', '아래 구멍 쪽으로 한 걸음 옮긴 뒤 끝까지 앉아요', ['lowL', 'lowR'], 3, { every: 3.4 }),
+  pose: drill('모양 만들기', '벽에 뚫린 구멍과 같은 모양을 만들어요', ['pose'], 2),
+  punch: drill('펀치', '로봇이 가까이 오면 팔을 앞으로 쭉 뻗어요', ['bot'], 3),
+  run: drill('제자리 뛰기', '화살표 길이 끝나기 전에 여덟 걸음을 뛰어요', ['sprint'], 0, { sprints: [0, 1, 2, 3], count: 4 }),
+  chain: drill('두 개 연속', '첫 동작을 끝내자마자 바로 다음 동작을 해요', ['hurdle', 'face', 'blockL', 'blockR'], 2, { chains: [0, 2, 4, 6], every: 3.4 }),
+  moving: drill('움직이는 벽', '벽이 멈출 때까지 기다렸다가 화살표 쪽으로 피해요', ['blockL', 'blockR'], 4, { moving: 1 }),
+};
 
 /** 2인 대결 승패: 0 = 왼쪽 선수, 1 = 오른쪽 선수, null = 무승부 */
 export type Winner = 0 | 1 | null;

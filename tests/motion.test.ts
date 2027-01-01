@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { judge } from '../src/course';
-import { MotionTracker, POSES, sameBody, poseScore, armAngles, legShape, type PoseDef, type PoseName, type Pt } from '../src/motion';
+import { FIT, MotionTracker, POSES, T, sameBody, poseScore, armAngles, legShape, type PoseDef, type PoseName, type Pt } from '../src/motion';
 const A = 4 / 3;
 /** 간단한 사람 모형. dx 는 본인 오른쪽(+), dy 는 위(+), 단위는 몸통 길이 */
 function body(o: { dx?: number; dy?: number; squat?: number; pose?: PoseName; upperOnly?: boolean; knee?: number; ankle?: number; tilt?: number; zoom?: number } = {}): Pt[] {
@@ -83,6 +83,21 @@ describe('동작 인식', () => {
     expect([0, 0.25, 0.38].map((q) => at(q))).toEqual([false, false, false]); expect([0.55, 0.7, 0.9].map((q) => at(q))).toEqual([true, true, true]);
     const { feed } = ready(); feed(body(), 20); const bow = body({ squat: 0.6 }); for (const i of [23, 24]) bow[i] = body()[i]; expect(feed(bow, 6).low).toBe(false); // 허리만 숙임
     const u = ready({ upperOnly: true }); u.feed(body({ upperOnly: true }), 20); expect(u.feed(body({ upperOnly: true, squat: 0.7 }), 8).low).toBe(true);
+  });
+  it('앉아 본 깊이로 개인별 앉기 기준을 잡는다', () => {
+    const fit = (squat: number, frames = 15) => { const r = ready(); r.feed(body(), 20); r.feed(body({ squat }), frames); r.m.fitSquat(); r.feed(body(), 15); return { ...r, p: r.m.fitSquat() }; };
+    const low = (r: ReturnType<typeof fit>, squat: number) => { const v = r.feed(body({ squat }), 8).low; r.feed(body(), 20); return v; };
+    const shallow = fit(0.52); expect(shallow.p).toBe(1); expect(shallow.m.need.low).toBeLessThan(T.low);
+    expect(low(shallow, 0.44)).toBe(true); expect(low(ready() as ReturnType<typeof fit>, 0.44)).toBe(false); // 기본 기준이라면 실패할 깊이
+    const deep = fit(1); expect(deep.m.need).toEqual({ low: T.low, hip: T.lowHip }); // 깊이 앉는 사람도 더 엄격해지지 않는다
+    for (const r of [shallow, deep]) for (const q of [0, 0.25, 0.38]) expect(low(r, q), String(q)).toBe(false); // 서 있거나 무릎만 굽히면 여전히 실패
+    expect(fit(0.38).p).toBeLessThan(1); expect(fit(0.7, 3).p).toBeLessThan(1); // 덜 앉았거나 스치기만 함
+  });
+  it('앉아 보기를 건너뛰면 기본 기준을 쓰고, 허리만 숙인 것은 앉기로 세지 않는다', () => {
+    const a = ready(); a.feed(body(), 20); expect(a.m.fitSquat(true)).toBe(1); expect(a.m.need).toEqual({ low: T.low, hip: T.lowHip });
+    const b = ready(), bow = body({ squat: 0.6 }); for (const i of [23, 24]) bow[i] = body()[i];
+    b.feed(body(), 20); b.feed(bow, 15); b.feed(body(), 15); expect(b.m.fitSquat()).toBeLessThan(0.2);
+    b.feed(body({ squat: 0.55 }), 15); b.feed(body(), 15); expect(b.m.fitSquat()).toBe(1); expect(b.m.need.low).toBeGreaterThanOrEqual(FIT.minLow);
   });
   it('공중 상태가 계속 이어지지 않는다', () => { const { feed } = ready(); expect(feed(body({ dy: 0.5 }), 45).airborne).toBe(false); });
   it('앉았다 일어나는 것은 점프가 아니다', () => { const { m, feed } = ready(); feed(body({ squat: 0.7 }), 60); feed(body(), 30); expect(m.state.jumps).toBe(0); });

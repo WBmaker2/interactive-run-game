@@ -3,8 +3,9 @@ import '@fontsource/black-han-sans/korean-400.css'; import '@fontsource/black-ha
 import './style.css';
 import type * as THREE from 'three';
 import * as audio from './audio';
-import { ACTION, LEVELS, buildCourse, poseDeck, stars, totals, winner, wins, type Action, type Pace, type Round, type Winner } from './course';
+import { ACTION, DRILLS, LEVELS, Tempo, buildCourse, poseDeck, stars, totals, winner, wins, type Action, type Drill, type Pace, type Round, type Winner } from './course';
 import { icon, NAMES, Player } from './player';
+import { FIT } from './motion';
 import { Camera } from './pose';
 import { createRenderer, Kit, type ViewMode } from './world';
 
@@ -17,9 +18,15 @@ let renderer: THREE.WebGLRenderer;
 /** 지금 하는 선수들. 혼자 하면 1명, 대결이면 2명(왼쪽, 오른쪽). second 는 처음 대결할 때 만들어 다시 씁니다. */
 let players: Player[] = [], second: Player | null = null;
 const duo = () => players.length === 2;
-let mode: 'title' | 'setup' | 'intro' | 'count' | 'play' | 'paused' | 'result' | 'final' = 'title';
+let mode: 'title' | 'pick' | 'setup' | 'intro' | 'count' | 'play' | 'paused' | 'result' | 'final' = 'title';
 let view = store.get('view', 'avatar') as ViewMode, pace = store.get('pace', 'normal') as Pace, hideRoom = store.get('hideRoom', '0') === '1';
 let level = 0, course = buildCourse(LEVELS[0], 'normal', 1), dist = 0;
+/** 처음 화면에서 고른 시작 단계, 연습 중인 동작(연습이 아니면 null), 준비 자세까지 마쳤는지 */
+let from = 0, drill: Drill | null = null, set = false;
+/** 자동 난이도. 대결에서는 두 선수의 빠르기가 같아야 하므로 쓰지 않습니다. */
+let auto = store.get('auto', '1') === '1', tempo = new Tempo(), speed = 0;
+const adaptive = () => auto && !duo();
+const stage = () => (drill ? DRILLS[drill].level : LEVELS[level]);
 /** 끝낸 단계의 점수 [왼쪽, 오른쪽]. 혼자 할 때는 오른쪽이 0 */
 let rounds: Round[] = [];
 let primary: (() => void) | null = null, countTimer = 0, turn = 0;
@@ -55,30 +62,55 @@ function layout() {
   renderer.setSize(innerWidth, innerHeight, false); const w = innerWidth / players.length;
   players.forEach((p, i) => p.world.layout(i * w, w, innerHeight));
 }
-function scenery(i: number) { dist = 0; players.forEach((p) => { p.world.setTheme(LEVELS[i].theme); p.world.setCourse([]); }); }
+function scenery(theme: number) { dist = 0; players.forEach((p) => { p.world.setTheme(theme); p.world.setCourse([]); }); }
 
 function title() {
-  mode = 'title'; seat(1); scenery(0); hudOn(false); audio.stopMusic();
+  mode = 'title'; drill = null; set = false; seat(1); scenery(0); hudOn(false); audio.stopMusic();
   const best = store.get('best', '');
   screen(`<section class="title"><h1>하늘길 달리기</h1>
     <p class="lead">웹캠 앞에서 뛰고, 앉고, 피하세요. 화면 속 캐릭터가 내 동작을 그대로 따라 합니다.</p>
-    <div class="row"><button class="btn main" data-go>혼자 하기</button><button class="btn main" id="duo">둘이 대결하기</button></div>
+    <div class="row"><button class="btn main" data-go>혼자 하기</button><button class="btn main" id="duo">둘이 대결하기</button><button class="btn" id="drills">동작 연습하기</button></div>
+    <div class="opts">${seg('from', '시작 단계', LEVELS.map((_, i) => [String(i), `${i + 1}단계`] as [string, string]), String(from), (v) => { from = Number(v); })}
     ${seg('view', '내 모습을 보여 주는 방식', VIEWS, view, (v) => void setView(v))}
     ${seg<Pace>('pace', '빠르기', [['easy', '천천히'], ['normal', '보통'], ['fast', '빠르게']], pace, (v) => { pace = v; store.set('pace', v); })}
+    ${seg('auto', '내 실력에 맞춰 빠르기 조절 (혼자 할 때만)', [['1', '켜기'], ['0', '끄기']], auto ? '1' : '0', (v) => { auto = v === '1'; store.set('auto', v); })}</div>
     ${best ? `<p class="lead" style="margin:20px 0 0">혼자 하기 최고 점수 ${Number(best).toLocaleString()}점</p>` : ''}</section>`, false, () => void setup(1));
-  $('#duo').onclick = () => void setup(2);
+  $('#duo').onclick = () => void setup(2); $('#drills').onclick = pick;
+}
+
+/** 연습할 동작 고르기 */
+function pick() {
+  mode = 'pick'; drill = null; hudOn(false); audio.stopMusic(); scenery(0);
+  const art: Record<Drill, string> = { jump: icon('jump'), duck: icon('duck'), side: icon('right'), low: icon('duckR'), pose: icon('pose'), punch: icon('punch'), run: icon('run'), chain: `<div class="two">${icon('jump')}${icon('duck')}</div>`, moving: icon('look') };
+  screen(`<section class="panel"><h2>어떤 동작을 연습할까요?</h2><p>고른 동작만 천천히 나옵니다. 점수는 최고 기록에 들어가지 않아요.</p>
+    <div class="moves picks">${(Object.keys(DRILLS) as Drill[]).map((d) => `<button class="move" data-drill="${d}">${art[d]}${DRILLS[d].label}</button>`).join('')}</div>
+    <div class="row"><button class="btn" id="home">처음으로</button></div></section>`);
+  document.querySelectorAll<HTMLButtonElement>('[data-drill]').forEach((b) => (b.onclick = () => { drill = b.dataset.drill as Drill; if (set) drillIntro(); else void setup(1); }));
+  $('#home').onclick = () => { cam.stop(); title(); };
+}
+function drillIntro() {
+  mode = 'intro'; hudOn(false); scenery(stage().theme); tempo = new Tempo(); const d = DRILLS[drill!];
+  screen(`<section class="panel"><h2>${d.label} 연습</h2><p>${d.tip}.</p><div class="row" style="margin-top:22px"><button class="btn main" data-go>출발</button><button class="btn" id="other">다른 동작</button></div><p class="hint">양손을 번쩍 들고 잠깐 기다려도 출발합니다.</p></section>`, true, () => play(0));
+  $('#other').onclick = pick;
+}
+function drillResult() {
+  const p = players[0], t = p.tally, n = t.perfect + t.good, all = n + t.miss, d = DRILLS[drill!]; if (n === all) for (let k = 0; k < 3; k++) p.celebrate();
+  screen(`<section class="panel"><h2>${all}번 중 ${n}번 성공${n ? '!' : ''}</h2><div class="stats"><div>완벽<strong>${t.perfect}</strong></div><div>좋아요<strong>${t.good}</strong></div><div>아쉬움<strong>${t.miss}</strong></div></div>
+    <p>${n === all ? '아주 잘했어요. 이제 다른 동작도 해 보세요.' : `${d.tip}.`}</p>
+    <div class="row" style="margin-top:22px"><button class="btn main" data-go>한 번 더</button><button class="btn" id="other">다른 동작</button><button class="btn" id="home">처음으로</button></div><p class="hint">양손을 번쩍 들면 한 번 더 합니다.</p></section>`, true, () => play(0));
+  $('#other').onclick = pick; $('#home').onclick = () => { cam.stop(); title(); };
 }
 
 async function setup(n: 1 | 2) {
-  audio.unlock(); mode = 'setup'; seat(n); rounds = [];
+  audio.unlock(); mode = 'setup'; set = false; seat(n); rounds = []; tempo = new Tempo(); fitFrom = 0;
   const spots = players.map((p) => `<div class="spot p${p.id}">${duo() ? `<strong>${NAMES[p.id]}</strong>` : ''}<div class="meter"><i></i></div><p></p></div>`).join('');
   screen(`<section class="panel setup"><div class="cam"><canvas id="setcam" width="${duo() ? 1280 : 640}" height="${duo() ? 720 : 480}"></canvas></div><div>
-    <h2>준비 자세</h2><p id="msg">카메라와 동작 인식을 준비하고 있어요.</p>${spots}
-    <p>${duo() ? '나란히 서서 한 칸에 한 명씩 들어가 주세요. 머리부터 발끝까지 보이도록 3m쯤 떨어지고, 팔을 벌려도 닿지 않게 서세요.' : '머리부터 발끝까지 보이도록 2~3m 떨어져 주세요. 무릎까지만 보여도 할 수 있어요.'}</p>
+    <h2 id="step">준비 자세</h2><p id="msg">카메라와 동작 인식을 준비하고 있어요.</p>${spots}
+    <p id="far">${duo() ? '나란히 서서 한 칸에 한 명씩 들어가 주세요. 머리부터 발끝까지 보이도록 3m쯤 떨어지고, 팔을 벌려도 닿지 않게 서세요.' : '머리부터 발끝까지 보이도록 2~3m 떨어져 주세요. 무릎까지만 보여도 할 수 있어요.'}</p>
     <div class="opt" id="devs" hidden><span>카메라 선택</span><select></select></div>
-    <div class="row" style="margin-top:20px"><button class="btn" id="back">처음으로</button></div>
+    <div class="row" style="margin-top:20px"><button class="btn" id="skip" hidden>앉아 보기 건너뛰기</button><button class="btn" id="back">처음으로</button></div>
     <p class="hint">카메라 영상은 이 컴퓨터 안에서만 분석하고 저장하지 않습니다.</p></div></section>`);
-  $('#back').onclick = () => { cam.stop(); title(); };
+  $('#back').onclick = () => { cam.stop(); title(); }; $('#skip').onclick = () => players.forEach((p) => p.tracker.fitSquat(true));
   try {
     await cam.open(store.get('camera', '') || undefined, testVideo, duo()).catch((e) => { if (store.get('camera', '')) { store.set('camera', ''); return cam.open(undefined, null, duo()); } throw e; });
     if (mode !== 'setup') return cam.stop();
@@ -87,7 +119,7 @@ async function setup(n: 1 | 2) {
     const n = (e as DOMException).name;
     return fail(n === 'NotAllowedError' ? '카메라 사용이 막혀 있어요. 주소창의 카메라 아이콘에서 허용한 뒤 다시 시도해 주세요.' : n === 'NotFoundError' ? '연결된 웹캠을 찾지 못했어요. 웹캠을 연결한 뒤 다시 시도해 주세요.' : '카메라를 열지 못했어요. 다른 앱이 카메라를 쓰고 있다면 종료한 뒤 다시 시도해 주세요.');
   }
-  try { for (const p of players) await p.eye.loadModel(); await syncMasks(); if (mode === 'setup') $('#msg').textContent = duo() ? '두 사람 모두 막대가 다 차면 시작해요.' : '막대가 다 차면 시작해요.'; }
+  try { for (const p of players) await p.eye.loadModel(); await syncMasks(); if (mode === 'setup') $('#msg').textContent = duo() ? '먼저 기준 자세를 맞출게요. 두 사람 모두 끝나면 시작해요.' : '먼저 기준 자세를 맞출게요.'; }
   catch (e) { console.error(e); fail('동작 인식 모델을 불러오지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.'); }
 }
 function fail(msg: string) {
@@ -100,14 +132,15 @@ async function listCameras() {
   const s = box.querySelector('select')!; box.hidden = false;
   const now = (cam.video.srcObject as MediaStream | null)?.getVideoTracks()[0]?.getSettings().deviceId;
   list.forEach((d, i) => s.add(new Option(d.label || `카메라 ${i + 1}`, d.deviceId, false, d.deviceId === now)));
-  s.onchange = () => { store.set('camera', s.value); players.forEach((p) => p.tracker.resetCalibration()); void cam.open(s.value, null, duo()); };
+  s.onchange = () => { store.set('camera', s.value); fitFrom = 0; players.forEach((p) => p.tracker.resetCalibration()); void cam.open(s.value, null, duo()); };
 }
-/** 준비 화면: 선수마다 자기 칸 가운데에서 잠깐 멈추면 기준 자세를 잡습니다. */
+let fitFrom = 0;
+/** 준비 화면: 선수마다 자기 칸 가운데에서 잠깐 멈추면 기준 자세를 잡고, 한 번 앉아 보면 앉기 기준을 맞춥니다. */
 function calibrate(p: Player, now: number) {
-  const tr = p.tracker, lm = p.eye.landmarks, box = document.querySelector(`.spot.p${p.id}`)!; let done = tr.base ? 1 : 0;
-  if (done) tr.update(lm, p.eye.world, p.eye.aspect, now); else { done = tr.calibrate(lm, p.eye.aspect, now); if (tr.base) audio.sfx.good(); }
+  const tr = p.tracker, lm = p.eye.landmarks, box = document.querySelector(`.spot.p${p.id}`)!; let done = 0; const fitting = !!tr.base, was = tr.squat.done;
+  if (fitting) { tr.update(lm, p.eye.world, p.eye.aspect, now); done = tr.fitSquat(fitFrom > 0 && now - fitFrom > FIT.waitMs); if (tr.squat.done && !was) audio.sfx.good(); } else { done = tr.calibrate(lm, p.eye.aspect, now); if (tr.base) audio.sfx.good(); }
   box.querySelector<HTMLElement>('i')!.style.width = `${done * 100}%`;
-  box.querySelector('p')!.textContent = done >= 1 ? '준비 완료!' : !lm ? (duo() ? `${p.id ? '오른쪽' : '왼쪽'} 칸에 서 주세요.` : '카메라 앞에 서 주세요.') : tr.offCenter ? `${duo() ? '칸' : '화면'} 가운데로 와 주세요. ${tr.offCenter > 0 ? '왼쪽' : '오른쪽'}으로 조금만 움직이면 돼요.` : done > 0 ? '좋아요, 그대로 가만히 있어 주세요.' : '몸이 잘 보이게 서서 잠깐 멈춰 주세요.';
+  box.querySelector('p')!.textContent = tr.squat.done ? '준비 완료!' : fitting && lm ? (done >= 0.9 ? '아주 좋아요. 이제 일어서세요!' : '엉덩이를 낮춰 끝까지 앉아 주세요. 앉기 기준을 내 몸에 맞출게요.') : !lm ? (duo() ? `${p.id ? '오른쪽' : '왼쪽'} 칸에 서 주세요.` : '카메라 앞에 서 주세요.') : tr.offCenter ? `${duo() ? '칸' : '화면'} 가운데로 와 주세요. ${tr.offCenter > 0 ? '왼쪽' : '오른쪽'}으로 조금만 움직이면 돼요.` : done > 0 ? '좋아요, 그대로 가만히 있어 주세요.' : '몸이 잘 보이게 서서 잠깐 멈춰 주세요.';
 }
 function drawSetup() {
   const c = $<HTMLCanvasElement>('#setcam'), g = c.getContext('2d')!, w = c.width / players.length; g.clearRect(0, 0, c.width, c.height);
@@ -117,7 +150,7 @@ function drawSetup() {
 
 const UP = () => (duo() ? '두 사람 모두 양손을 번쩍 들고' : '양손을 번쩍 들고');
 function intro(i: number) {
-  mode = 'intro'; level = i; const lv = LEVELS[i]; hudOn(false); scenery(i);
+  mode = 'intro'; level = i; const lv = LEVELS[i]; hudOn(false); scenery(LEVELS[i].theme);
   const acts: Action[] = ['run', ...new Set(lv.kinds.map((k) => ACTION[k]))], fresh = new Set(i ? lv.fresh.map((k) => ACTION[k]) : []);
   const before = new Set<Action>(LEVELS.slice(0, i).flatMap((l) => l.kinds.map((k) => ACTION[k])));
   const name: Record<Action, string> = { run: '제자리 뛰기', jump: '점프', duck: '앉기', left: '왼쪽으로', right: '오른쪽으로', pose: '모양 따라 하기', punch: '펀치', duckL: '앉아서 옆으로', duckR: '앉아서 옆으로' };
@@ -131,9 +164,12 @@ function intro(i: number) {
 }
 
 function play(i: number) {
-  level = i; course = buildCourse(LEVELS[i], pace, (Math.random() * 1e9) | 0, nextPose); scenery(i); players.forEach((p) => p.begin(course.obstacles, course.speed));
-  screen(''); hudOn(true); $('#stage').textContent = `${i + 1}단계`; countdown(() => audio.startMusic(i));
+  level = i; const lv = stage(); course = buildCourse(lv, pace, (Math.random() * 1e9) | 0, nextPose); scenery(lv.theme);
+  players.forEach((p) => { p.begin(course.obstacles, course.speed); p.onVerdict = (v) => { if (adaptive()) { tempo.note(v); drawStage(); } }; });
+  tempo.next(); speed = course.speed * (adaptive() ? tempo.at(players[0].upcoming) : 1);
+  screen(''); hudOn(true); drawStage(); countdown(() => audio.startMusic(lv.theme));
 }
+function drawStage() { $('#stage').innerHTML = `${drill ? `${DRILLS[drill].label} 연습` : `${level + 1}단계`}${adaptive() ? `<small>빠르기 ${Math.round(tempo.rate * 100)}%</small>` : ''}`; }
 function countdown(then?: () => void) {
   mode = 'count'; let n = 3; clearInterval(countTimer);
   const tick = () => { if (n > 0) { $('#count').textContent = String(n--); audio.sfx.count(false); } else { clearInterval(countTimer); $('#count').textContent = ''; audio.sfx.count(true); mode = 'play'; players.forEach((p) => (p.lostSince = 0)); then?.(); } };
@@ -142,13 +178,14 @@ function countdown(then?: () => void) {
 function pause(msg = '잠깐 쉬는 중') {
   if (mode !== 'play' && mode !== 'count') return;
   clearInterval(countTimer); $('#count').textContent = ''; mode = 'paused'; audio.stopMusic();
-  const go = () => { screen(''); countdown(() => audio.startMusic(level)); };
+  const go = () => { screen(''); countdown(() => audio.startMusic(stage().theme)); };
   screen(`<section class="panel" style="max-width:560px"><h2>${msg}</h2><p>준비되면 ${duo() ? '두 사람 모두 ' : ''}양손을 번쩍 들거나 단추를 눌러 주세요.</p><div class="row" style="margin-top:22px"><button class="btn main" data-go>이어서 하기</button><button class="btn" id="home">그만하기</button></div></section>`, true, go);
   $('#home').onclick = () => { cam.stop(); title(); };
 }
 
 function finishLevel() {
   mode = 'result'; audio.stopMusic(); audio.sfx.clear(); hudOn(false);
+  if (drill) return drillResult();
   rounds.push([players[0].tally.score, players[1]?.tally.score ?? 0]);
   const last = level === LEVELS.length - 1, go = () => (last ? finale() : intro(level + 1));
   if (duo()) roundResult(last, go); else soloResult(last, go);
@@ -174,16 +211,16 @@ function roundResult(last: boolean, go: () => void) {
 function finale() {
   mode = 'final'; if (duo()) return duoFinale();
   const total = totals(rounds)[0], best = Math.max(total, Number(store.get('best', '0'))), fresh = total >= best && total > 0; store.set('best', String(best));
-  screen(`<section class="panel"><h2>${fresh ? '최고 기록이에요!' : '모든 단계를 완주했어요!'}</h2><div class="stats"><div>이번 점수<strong>${total.toLocaleString()}</strong></div><div>최고 점수<strong>${best.toLocaleString()}</strong></div></div><p>가볍게 걸으면서 숨을 고르고, 다리와 어깨를 쭉 늘려 주세요.</p><div class="row" style="margin-top:22px"><button class="btn main" data-go>처음으로</button></div></section>`, true, () => { cam.stop(); title(); });
+  screen(`<section class="panel"><h2>${fresh ? '최고 기록이에요!' : from ? '끝까지 완주했어요!' : '모든 단계를 완주했어요!'}</h2><div class="stats"><div>이번 점수<strong>${total.toLocaleString()}</strong></div><div>최고 점수<strong>${best.toLocaleString()}</strong></div></div><p>가볍게 걸으면서 숨을 고르고, 다리와 어깨를 쭉 늘려 주세요.</p><div class="row" style="margin-top:22px"><button class="btn main" data-go>처음으로</button></div></section>`, true, () => { cam.stop(); title(); });
 }
 function duoFinale() {
   const sum = totals(rounds), w = winner(sum), won = wins(rounds); cheer(w); audio.sfx.clear();
   const mark = (r: Round) => { const x = winner(r); return x === null ? '무승부' : `<span class="p${x}">${NAMES[x]}</span>`; };
   screen(`<section class="panel"><h2>${w === null ? '최종 무승부!' : `최종 승자는 ${NAMES[w]}!`}</h2>
     ${versus(sum, (i) => `이긴 단계 ${won[i]}개`)}
-    <table class="rounds"><tr><th>단계</th><th class="p0">${NAMES[0]}</th><th class="p1">${NAMES[1]}</th><th>승자</th></tr>${rounds.map((r, i) => `<tr><th>${i + 1}단계 ${LEVELS[i].name}</th><td>${r[0].toLocaleString()}</td><td>${r[1].toLocaleString()}</td><td>${mark(r)}</td></tr>`).join('')}</table>
+    <table class="rounds"><tr><th>단계</th><th class="p0">${NAMES[0]}</th><th class="p1">${NAMES[1]}</th><th>승자</th></tr>${rounds.map((r, i) => `<tr><th>${from + i + 1}단계 ${LEVELS[from + i].name}</th><td>${r[0].toLocaleString()}</td><td>${r[1].toLocaleString()}</td><td>${mark(r)}</td></tr>`).join('')}</table>
     <div class="row"><button class="btn main" id="rematch">다시 대결하기</button><button class="btn" id="home">처음으로</button></div></section>`); // 만세를 부르며 기뻐해도 결과가 넘어가지 않게 단추로만
-  $('#rematch').onclick = () => { rounds = []; intro(0); };
+  $('#rematch').onclick = () => { rounds = []; intro(from); };
   $('#home').onclick = () => { cam.stop(); title(); };
 }
 
@@ -208,14 +245,17 @@ addEventListener('keydown', (e) => {
 // ---------- 매 프레임 ----------
 /** 새 카메라 화면을 분석합니다. 둘일 때는 한 프레임에 한 명씩 번갈아 보아 화면이 끊기지 않게 합니다. */
 function look(now: number) {
-  if (mode === 'title') return;
+  if (mode === 'title' || (mode === 'pick' && !set)) return;
   for (let k = 0; k < players.length; k++) {
     const p = players[(turn + k) % players.length]; if (!p.eye.detect(now)) continue;
     turn = (turn + k + 1) % players.length;
     if (mode === 'setup') calibrate(p, now); else p.tracker.update(p.eye.landmarks, p.eye.world, p.eye.aspect, now);
     break;
   }
-  if (mode === 'setup' && cam.video.readyState >= 2) { drawSetup(); if (players.every((p) => p.eye.ready && p.tracker.base)) intro(0); }
+  if (mode === 'setup' && cam.video.readyState >= 2) { drawSetup(); if (players.every((p) => p.eye.ready && p.tracker.base)) { // 모두 선 자세를 마친 때부터 앉아 보기를 기다립니다.
+    if (!fitFrom) { fitFrom = now; $('#skip').hidden = false; $('#far').hidden = true; $('#step').textContent = '한 번 앉아 보세요'; $('#msg').textContent = '끝까지 앉았다가 일어나면 시작해요.'; }
+    if (players.every((p) => p.tracker.squat.done)) { set = true; if (drill) drillIntro(); else intro(from); }
+  } }
 }
 /** 양손 번쩍: 멀리 서서도 다음으로 넘어가기. 대결에서는 두 사람이 함께 들어야 합니다. */
 function gesture(dt: number) {
@@ -236,19 +276,20 @@ function frame(now: number) {
   frames.n++; if (now - frames.t > 1000) { frames = { t: now, n: 0, fps: frames.n * 1000 / (now - frames.t) }; document.documentElement.dataset.fps = frames.fps.toFixed(0); }
   look(now); gesture(dt);
   if (mode === 'play') {
-    dist += course.speed * dt;
+    speed += (course.speed * (adaptive() ? tempo.at(players[0].upcoming) : 1) - speed) * (1 - Math.exp(-dt / 0.5)); // 갑자기 바뀌지 않게 서서히
+    dist += speed * dt;
     for (const p of players) {
       if (p.eye.landmarks) p.lostSince = 0; else { p.lostSince ||= now; if (now - p.lostSince > 1800) pause(duo() ? `${NAMES[p.id]}가 안 보여요` : '화면 안으로 들어와 주세요'); }
-      p.step(now, dist, course.speed);
+      p.step(now, dist, speed);
     }
     const done = Math.min(1, dist / course.length) * 100; $('#fill').style.width = `${done}%`; $('#runner').style.left = `${done}%`;
     if (mode === 'play' && dist >= course.length) finishLevel();
   }
-  for (const p of players) p.render({ now, dt, dist, speed: course.speed, view, mode, hideRoom });
+  for (const p of players) p.render({ now, dt, dist, speed, view, mode, hideRoom });
 }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
-if (import.meta.env.DEV) Object.assign(window, { __game: { audio, cam, get players() { return players; }, get mode() { return mode; }, get dist() { return dist; }, set dist(v) { dist = v; }, get course() { return course; }, get rounds() { return rounds; }, intro, play, title, setView } });
+if (import.meta.env.DEV) Object.assign(window, { __game: { audio, cam, get players() { return players; }, get mode() { return mode; }, get dist() { return dist; }, set dist(v) { dist = v; }, get course() { return course; }, get rounds() { return rounds; }, get tempo() { return tempo; }, get speed() { return speed; }, intro, play, title, setView } });
 
 (async () => {
   try {
