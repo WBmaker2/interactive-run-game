@@ -49,7 +49,7 @@ export function addStage(r: Records, level: number, t: Tally): boolean {
 }
 export function addDrill(r: Records, d: Drill, t: Tally) { if (t.perfect + t.good > 0 && !r.drills.includes(d)) r.drills.push(d); }
 
-export function addQuiz(r: Records, s: Subject, t: Tally) { const n = t.perfect + t.good; r.quiz.right += n; r.quiz.best[s] = Math.max(r.quiz.best[s], n); }
+export function addQuiz(r: Records, /** 직접 만든 문제면 null: 맞힌 수만 더합니다 */ s: Subject | null, t: Tally) { const n = t.perfect + t.good; r.quiz.right += n; if (s) r.quiz.best[s] = Math.max(r.quiz.best[s], n); }
 
 /** 새로 받게 된 배지를 기록하고 돌려줍니다. now 는 방금 끝낸 것 */
 export function award(r: Records, day: string, now: { stage?: Tally; duo?: boolean } = {}): Badge[] {

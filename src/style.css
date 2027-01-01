@@ -159,3 +159,21 @@ h3 { font: 400 26px/1.2 var(--display); margin: 18px 0 8px; }
 .quizzing.duo #tools { bottom: 84px; }
 .quizzing.duo .cue.quiz { top: 142px; padding: 2px 12px 10px; } .duo .cue.quiz .q b { font-size: min(60px, 13cqw); } .duo .pick span { font-size: min(40px, 7.4cqw); padding: 2px 4px 4px; }
 @media (max-width: 1200px) { .quizzing #tools button:not(:first-child) { display: none; } }
+
+/* ---------- 내 문제 만들기 ---------- */
+.cue.quiz b { overflow-wrap: anywhere; } .cue.quiz .q b.mid { font-size: min(64px, 11cqw); } .cue.quiz .q b.long { font-size: min(42px, 7cqw); } .pick b.mid { font-size: .68em; }
+.duo .cue.quiz .q b.mid { font-size: min(48px, 10cqw); } .duo .cue.quiz .q b.long { font-size: min(32px, 6.4cqw); }
+.packs, #rows { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.packs li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; border-top: 3px solid var(--ink); padding-top: 10px; font-size: 20px; }
+.packs strong { font-weight: 400; font-size: 24px; overflow-wrap: anywhere; } .packs span { margin-right: auto; } .packs .btn { padding: 6px 14px 8px; font-size: 18px; box-shadow: 0 4px 0 var(--ink); }
+.link { flex-basis: 100%; } .link p { font-size: 17px; margin-bottom: 6px; }
+.editor input, .editor textarea, .link input { font: 400 20px/1.3 var(--body); color: var(--ink); background: #fff; border: 3px solid var(--ink); border-radius: 12px; padding: 8px 12px; width: 100%; min-width: 0; }
+.editor input::placeholder, .editor textarea::placeholder { color: #767a93; }
+.heads, #rows li { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr) minmax(0, 1fr) 44px; gap: 8px; }
+.heads { margin: 18px 0 6px; font-size: 17px; } #rows { margin-bottom: 14px; }
+#rows button { border: 3px solid var(--ink); border-radius: 12px; background: #fff; font-size: 24px; line-height: 1; cursor: pointer; } #rows button:hover { background: #ffe1da; }
+details { margin: 16px 0; font-size: 18px; } summary { cursor: pointer; font-size: 20px; } details textarea { margin: 10px 0; resize: vertical; }
+@media (max-width: 640px) { .heads { display: none; } #rows li { grid-template-columns: 1fr 1fr 44px; } #rows li input:first-child { grid-column: 1 / -1; } }
+.quizzing #stage { max-width: calc(21vw - 34px); word-break: keep-all; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: -4px; padding: 4px; }
+.quizzing.duo #stage { max-width: calc(32vw - 34px); }
+@media (max-width: 760px) { .quizzing #stage, .quizzing.duo #stage { max-width: 62vw; } }

@@ -8,7 +8,8 @@ import { icon, NAMES, Player } from './player';
 import { FIT } from './motion';
 import { Camera } from './pose';
 import { addDrill, addMoves, addQuiz, addStage, award, BADGE_IDS, BADGES, emptyRecords, MOVES, parseRecords, type Badge } from './records';
-import { buildQuiz, QUIZ_COUNT, solution, SUBJECT_IDS, SUBJECTS, type Subject } from './quiz';
+import { checkPack, decodePack, encodePack, esc, LIMIT, parseLines, parsePacks, type Item, type Pack } from './pack';
+import { buildQuiz, layQuiz, level as quizLevel, PACK_THEME, packQuestions, QUIZ_COUNT, solution, SUBJECT_IDS, SUBJECTS, type Subject } from './quiz';
 import { createRenderer, Kit, type ViewMode } from './world';
 
 const $ = <E extends HTMLElement = HTMLElement>(s: string) => document.querySelector<E>(s)!;
@@ -26,11 +27,15 @@ let level = 0, course = buildCourse(LEVELS[0], 'normal', 1), dist = 0;
 /** 처음 화면에서 고른 시작 단계, 연습 중인 동작(연습이 아니면 null), 준비 자세까지 마쳤는지 */
 let from = 0, drill: Drill | null = null, set = false;
 /** 퀴즈 달리기 중인 과목(아니면 null)과 고른 사람 수 */
-let quiz: Subject | null = null, quizSeats: 1 | 2 = 1;
+let quiz: Subject | 'mine' | null = null, quizSeats: 1 | 2 = 1;
+/** 직접 만든 문제 묶음들과, 지금 하는 묶음(quiz 가 'mine' 일 때) */
+const PACKS = 'sky-run-quizzes';
+let packs = parsePacks(store.get(PACKS, '')), pack: Pack | null = null;
+const quizName = () => (quiz === 'mine' ? pack!.title : SUBJECTS[quiz!].label);
 /** 자동 난이도. 대결에서는 두 선수의 빠르기가 같아야 하므로 쓰지 않습니다. */
 let auto = store.get('auto', '1') === '1', tempo = new Tempo(), speed = 0;
 const adaptive = () => auto && !duo();
-const stage = () => (quiz ? SUBJECTS[quiz].level : drill ? DRILLS[drill].level : LEVELS[level]);
+const stage = () => (quiz === 'mine' ? quizLevel(pack!.title, PACK_THEME) : quiz ? SUBJECTS[quiz].level : drill ? DRILLS[drill].level : LEVELS[level]);
 /** 끝낸 단계의 점수 [왼쪽, 오른쪽]. 혼자 할 때는 오른쪽이 0 */
 let rounds: Round[] = [];
 let primary: (() => void) | null = null, countTimer = 0, turn = 0;
@@ -74,7 +79,7 @@ function layout() {
 function scenery(theme: number) { dist = 0; players.forEach((p) => { p.world.setTheme(theme); p.world.setCourse([]); }); }
 
 function title() {
-  mode = 'title'; drill = null; quiz = null; set = false; seat(1); scenery(0); hudOn(false); audio.stopMusic();
+  mode = 'title'; drill = null; quiz = null; pack = null; if (location.hash) history.replaceState(null, '', location.pathname + location.search); set = false; seat(1); scenery(0); hudOn(false); audio.stopMusic();
   const best = store.get('best', '');
   screen(`<section class="title"><h1>하늘길 달리기</h1>
     <p class="lead">웹캠 앞에서 뛰고, 앉고, 피하세요. 화면 속 캐릭터가 내 동작을 그대로 따라 합니다.</p>
@@ -111,30 +116,93 @@ function showRecords() {
 // ---------- 퀴즈 달리기 ----------
 function pickQuiz() {
   mode = 'pick'; quiz = null; hudOn(false); audio.stopMusic(); scenery(0);
-  screen(`<section class="panel"><h2>어떤 퀴즈를 풀까요?</h2><p>문제가 나오면 정답이 적힌 문 쪽으로 한 걸음 옮기세요. 모두 ${QUIZ_COUNT}문제입니다.</p>
+  screen(`<section class="panel"><h2>어떤 퀴즈를 풀까요?</h2><p>문제가 나오면 정답이 적힌 문 쪽으로 한 걸음 옮기세요.</p>
     ${seg('seats', '몇 명이 하나요?', [['1', '혼자'], ['2', '둘이 대결']], String(quizSeats), (v) => { quizSeats = v === '2' ? 2 : 1; })}
     <div class="moves picks">${SUBJECT_IDS.map((s) => `<button class="move" data-quiz="${s}"><em>${SUBJECTS[s].art}</em>${SUBJECTS[s].label}</button>`).join('')}</div>
-    <div class="row"><button class="btn" id="home">처음으로</button></div></section>`);
-  document.querySelectorAll<HTMLButtonElement>('[data-quiz]').forEach((b) => (b.onclick = () => { quiz = b.dataset.quiz as Subject; if (set && players.length === quizSeats) quizIntro(); else void setup(quizSeats); }));
+    <h3>내가 만든 문제</h3>${packs.length ? `<ul class="packs">${packs.map((p, i) => `<li data-pack="${i}"><strong>${esc(p.title)}</strong><span>${p.items.length}문제</span><button class="btn main" data-do="play">하기</button><button class="btn" data-do="link">링크 나누기</button><button class="btn" data-do="edit">고치기</button><button class="btn" data-do="del">지우기</button></li>`).join('')}</ul>` : '<p>어떤 과목이든 문제와 답을 직접 넣어 퀴즈로 만들 수 있어요.</p>'}
+    <div class="row" style="margin-top:18px"><button class="btn" id="make">문제 만들기</button><button class="btn" id="home">처음으로</button></div></section>`);
+  document.querySelectorAll<HTMLButtonElement>('[data-quiz]').forEach((b) => (b.onclick = () => { quiz = b.dataset.quiz as Subject; startQuiz(); }));
+  $('#make').onclick = () => editPack(null);
+  document.querySelectorAll<HTMLElement>('[data-pack]').forEach((li) => li.querySelectorAll<HTMLButtonElement>('[data-do]').forEach((b) => (b.onclick = () => {
+    const i = Number(li.dataset.pack), p = packs[i];
+    if (b.dataset.do === 'play') playPack(p); else if (b.dataset.do === 'edit') editPack(i); else if (b.dataset.do === 'link') void shareLink(p, li);
+    else if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = '정말 지울까요?'; } else { packs.splice(i, 1); savePacks(); pickQuiz(); }
+  })));
   $('#home').onclick = () => { cam.stop(); title(); };
+}
+function startQuiz() { if (set && players.length === quizSeats) quizIntro(); else void setup(quizSeats); }
+function playPack(p: Pack) { quiz = 'mine'; pack = p; startQuiz(); }
+function savePacks() { try { store.set(PACKS, JSON.stringify(packs)); return true; } catch (e) { console.warn('문제를 저장하지 못했어요.', e); return false; } }
+
+/** 링크를 복사하고, 복사가 막힌 브라우저에서도 쓸 수 있게 주소를 함께 보여 줍니다. */
+async function shareLink(p: Pack, at: HTMLElement) {
+  const url = `${location.origin}${location.pathname}#q=${encodePack(p)}`, ok = await navigator.clipboard.writeText(url).then(() => true, () => false);
+  document.querySelector('.link')?.remove(); const box = document.createElement('div'), field = document.createElement('input'), note = document.createElement('p'); box.className = 'link';
+  note.textContent = `${ok ? '링크를 복사했어요. 메신저나 게시판에 붙여 넣으세요.' : '아래 주소를 복사해서 나눠 주세요.'} 링크를 받은 사람은 누구나 문제와 정답을 볼 수 있어요.`;
+  field.readOnly = true; field.value = url; field.setAttribute('aria-label', '나눌 주소'); field.onfocus = () => field.select(); box.append(note, field); at.append(box); if (!ok) field.focus();
+}
+
+/** 문제 만들기와 고치기. at 은 고칠 묶음의 자리(새로 만들면 null) */
+function editPack(at: number | null) {
+  mode = 'pick'; cam.stop(); set = false; // 글을 쓰는 동안에는 카메라를 끕니다.
+  const now = at === null ? null : packs[at], row = (i: Item) => `<li><input data-f="q" maxlength="${LIMIT.q}" value="${esc(i.q)}" aria-label="문제" /><input data-f="a" maxlength="${LIMIT.a}" value="${esc(i.a)}" aria-label="정답" /><input data-f="x" maxlength="${LIMIT.a}" value="${esc(i.x)}" aria-label="오답" /><button type="button" aria-label="이 줄 지우기">×</button></li>`;
+  const blank = { q: '', a: '', x: '' }, first = now ? now.items : Array.from({ length: 5 }, () => blank);
+  screen(`<section class="panel editor"><h2>${now ? '문제 고치기' : '문제 만들기'}</h2>
+    <label class="opt"><span>제목</span><input id="ptitle" maxlength="${LIMIT.title}" value="${now ? esc(now.title) : ''}" placeholder="예: 사회 3단원" /></label>
+    <div class="heads"><span>문제 (${LIMIT.q}자까지)</span><span>정답 (${LIMIT.a}자까지)</span><span>오답 (비워도 돼요)</span></div><ol id="rows">${first.map(row).join('')}</ol>
+    <div class="row"><button class="btn" id="more">한 줄 더</button></div>
+    <p class="hint">오답을 비우면 다른 문제의 정답 가운데 하나가 나옵니다. 문제는 ${LIMIT.max}개까지 넣을 수 있어요.</p>
+    <details><summary>한꺼번에 붙여 넣기</summary><p>엑셀이나 한글 표에서 문제, 정답, 오답 세 칸을 복사해 붙여 넣으세요. 쉼표로 나눠 한 줄에 한 문제씩 써도 됩니다.</p><textarea id="bulk" rows="5" placeholder="우리나라의 수도는?, 서울, 부산"></textarea><button class="btn" id="putin">위 칸에 넣기</button></details>
+    <p class="err" id="perr" role="alert" hidden></p>
+    <div class="row" style="margin-top:20px"><button class="btn main" id="save">저장하기</button><button class="btn" id="cancel">취소</button></div>
+    <p class="hint">만든 문제는 이 브라우저에만 저장됩니다. 링크로 나눌 수 있으니 이름이나 연락처 같은 개인정보는 넣지 마세요.</p></section>`);
+  const rows = $('#rows'), err = (m: string) => { const e = $('#perr'); e.textContent = m; e.hidden = !m; };
+  const read = (): Item[] => [...rows.children].map((li) => { const f = (k: string) => li.querySelector<HTMLInputElement>(`[data-f=${k}]`)!.value; return { q: f('q'), a: f('a'), x: f('x') }; });
+  const filled = (i: Item) => !!(i.q.trim() || i.a.trim() || i.x.trim()), add = (i: Item) => rows.insertAdjacentHTML('beforeend', row(i));
+  rows.onclick = (e) => { const b = (e.target as HTMLElement).closest('button'); if (b) b.parentElement!.remove(); };
+  $('#more').onclick = () => { add(blank); rows.lastElementChild!.querySelector('input')!.focus(); };
+  $('#putin').onclick = () => { const box = $<HTMLTextAreaElement>('#bulk'), got = parseLines(box.value); if (!got.length) return err('붙여 넣은 글이 없어요.'); const all = [...read().filter(filled), ...got]; rows.innerHTML = ''; all.forEach(add); box.value = ''; err(checkPack({ title: '', items: all }).problem ?? ''); };
+  $('#cancel').onclick = pickQuiz;
+  $('#save').onclick = () => {
+    const { pack: p, problem } = checkPack({ title: $<HTMLInputElement>('#ptitle').value, items: read() }); if (problem) return err(problem);
+    if (at === null && packs.length >= LIMIT.packs) return err(`문제 묶음은 ${LIMIT.packs}개까지 저장할 수 있어요. 안 쓰는 것을 지운 뒤 다시 저장해 주세요.`);
+    const old = packs; packs = at === null ? [...packs, p] : packs.map((v, i) => (i === at ? p : v));
+    if (!savePacks()) { packs = old; return err('이 브라우저에 저장하지 못했어요. 시크릿 창이라면 일반 창에서 다시 해 주세요.'); }
+    pickQuiz();
+  };
+}
+
+/** 링크로 받은 문제. 정답이 미리 보이지 않게 제목과 개수만 보여 줍니다. */
+function openLink(): boolean {
+  const m = location.hash.match(/^#q=(.+)$/); if (!m) return false;
+  const hash = location.hash, p = decodePack(m[1]); title(); mode = 'pick';
+  if (!p) { screen('<section class="panel"><h2>문제를 열지 못했어요</h2><p>링크가 잘렸거나 잘못되었어요. 보낸 사람에게 링크 전체를 다시 받아 주세요.</p><div class="row" style="margin-top:22px"><button class="btn main" id="home">처음으로</button></div></section>'); $('#home').onclick = title; return true; }
+  history.replaceState(null, '', hash); // 새로 고쳐도 같은 문제가 열리게 둡니다.
+  const code = encodePack(p), have = () => packs.some((v) => encodePack(v) === code);
+  screen(`<section class="panel"><h2>${esc(p.title)}</h2><p>링크로 받은 퀴즈 ${p.items.length}문제입니다. 문제가 나오면 정답이 적힌 문 쪽으로 한 걸음 옮기세요.</p>
+    ${seg('seats', '몇 명이 하나요?', [['1', '혼자'], ['2', '둘이 대결']], String(quizSeats), (v) => { quizSeats = v === '2' ? 2 : 1; })}
+    <div class="row" style="margin-top:22px"><button class="btn main" id="go">시작하기</button><button class="btn" id="keep">내 문제로 저장</button><button class="btn" id="home">처음으로</button></div><p class="hint">다른 사람이 만든 문제라 틀린 내용이 있을 수 있어요.</p></section>`);
+  const keep = $<HTMLButtonElement>('#keep'), kept = () => { keep.textContent = '저장했어요'; keep.disabled = true; }; if (have()) kept();
+  keep.onclick = () => { if (packs.length >= LIMIT.packs) { keep.textContent = '저장할 자리가 없어요'; return; } packs.push(p); if (savePacks()) kept(); else { packs.pop(); keep.textContent = '저장하지 못했어요'; } };
+  $('#go').onclick = () => playPack(p); $('#home').onclick = title; return true;
 }
 function quizIntro() {
   mode = 'intro'; hudOn(false); scenery(stage().theme); tempo = new Tempo();
-  screen(`<section class="panel"><h2>${SUBJECTS[quiz!].label} 퀴즈</h2><p>정답이 왼쪽에 있으면 왼쪽으로, 오른쪽에 있으면 오른쪽으로 크게 한 걸음 옮기세요. 문을 지나면 가운데로 돌아와요. 제자리에서 뛰면 점수를 더 받아요.</p>
+  screen(`<section class="panel"><h2>${esc(quizName())} 퀴즈</h2><p>정답이 왼쪽에 있으면 왼쪽으로, 오른쪽에 있으면 오른쪽으로 크게 한 걸음 옮기세요. 문을 지나면 가운데로 돌아와요. 제자리에서 뛰면 점수를 더 받아요.</p>
     <div class="row" style="margin-top:22px"><button class="btn main" data-go>출발</button><button class="btn" id="other">다른 퀴즈</button></div><p class="hint">${UP()} 잠깐 기다려도 출발합니다.</p></section>`, true, () => play(0));
   $('#other').onclick = pickQuiz;
 }
 function quizResult() {
-  const right = (p: Player) => p.tally.perfect + p.tally.good, p = players[0]; let got: Badge[] = [];
-  const buttons = `<div class="row"><button class="btn main" ${duo() ? 'id="more"' : 'data-go'}>새 문제로 한 번 더</button><button class="btn" id="other">다른 퀴즈</button><button class="btn" id="home">처음으로</button></div>`;
-  const review = (list: typeof p.obstacles) => (list.length ? `<h3>다시 볼 문제</h3><ul class="review">${list.map((o) => `<li>${o.quiz!.q} = <b>${solution(o.quiz!)}</b></li>`).join('')}</ul>` : '');
+  const right = (p: Player) => p.tally.perfect + p.tally.good, p = players[0], all = p.obstacles.length, mine = quiz === 'mine'; let got: Badge[] = [];
+  const buttons = `<div class="row"><button class="btn main" ${duo() ? 'id="more"' : 'data-go'}>${mine ? '' : '새 문제로 '}한 번 더</button><button class="btn" id="other">다른 퀴즈</button><button class="btn" id="home">처음으로</button></div>`;
+  const review = (list: typeof p.obstacles) => (list.length ? `<h3>다시 볼 문제</h3><ul class="review">${list.map((o) => `<li>${esc(o.quiz!.q)} = <b>${esc(solution(o.quiz!))}</b></li>`).join('')}</ul>` : '');
   if (duo()) {
     const r: Round = [players[0].tally.score, players[1].tally.score], w = winner(r); cheer(w);
-    screen(`<section class="panel"><h2>${w === null ? '무승부!' : `${NAMES[w]} 승리!`}</h2>${versus(r, (i) => `${QUIZ_COUNT}문제 중 ${right(players[i])}문제 정답`)}${review(p.obstacles.filter((o, i) => players.some((q) => q.obstacles[i].verdict === 'miss')))}${buttons}</section>`); // 기뻐서 만세를 불러도 넘어가지 않게 단추로만
+    screen(`<section class="panel"><h2>${w === null ? '무승부!' : `${NAMES[w]} 승리!`}</h2>${versus(r, (i) => `${all}문제 중 ${right(players[i])}문제 정답`)}${review(p.obstacles.filter((o, i) => players.some((q) => q.obstacles[i].verdict === 'miss')))}${buttons}</section>`); // 기뻐서 만세를 불러도 넘어가지 않게 단추로만
     $('#more').onclick = () => play(0);
   } else {
-    const n = right(p); addMoves(records, p.moved); addQuiz(records, quiz!, p.tally); got = award(records, today()); saveRecords(); if (n === QUIZ_COUNT) for (let k = 0; k < 3; k++) p.celebrate();
-    screen(`<section class="panel"><h2>${QUIZ_COUNT}문제 중 ${n}문제 정답${n ? '!' : ''}</h2><div class="stats"><div>점수<strong>${p.tally.score.toLocaleString()}</strong></div><div>최고 콤보<strong>${p.tally.best}</strong></div><div>가장 많이 맞힌 수<strong>${records.quiz.best[quiz!]}</strong></div></div>${freshBadges(got)}${review(p.obstacles.filter((o) => o.verdict === 'miss'))}${buttons}<p class="hint">양손을 번쩍 들면 새 문제로 한 번 더 합니다.</p></section>`, true, () => play(0));
+    const n = right(p); addMoves(records, p.moved); addQuiz(records, quiz === 'mine' ? null : quiz, p.tally); got = award(records, today()); saveRecords(); if (n === all) for (let k = 0; k < 3; k++) p.celebrate();
+    screen(`<section class="panel"><h2>${all}문제 중 ${n}문제 정답${n ? '!' : ''}</h2><div class="stats"><div>점수<strong>${p.tally.score.toLocaleString()}</strong></div><div>최고 콤보<strong>${p.tally.best}</strong></div>${quiz === 'mine' ? '' : `<div>가장 많이 맞힌 수<strong>${records.quiz.best[quiz!]}</strong></div>`}</div>${freshBadges(got)}${review(p.obstacles.filter((o) => o.verdict === 'miss'))}${buttons}<p class="hint">양손을 번쩍 들면 한 번 더 합니다.</p></section>`, true, () => play(0));
   }
   $('#other').onclick = pickQuiz; $('#home').onclick = () => { cam.stop(); title(); };
 }
@@ -226,12 +294,12 @@ function intro(i: number) {
 }
 
 function play(i: number) {
-  level = i; const lv = stage(); const seed = (Math.random() * 1e9) | 0; course = quiz ? buildQuiz(quiz, pace, seed) : buildCourse(lv, pace, seed, nextPose); scenery(lv.theme);
+  level = i; const lv = stage(); const seed = (Math.random() * 1e9) | 0; course = quiz === 'mine' ? layQuiz(packQuestions(pack!, seed), lv, pace) : quiz ? buildQuiz(quiz, pace, seed) : buildCourse(lv, pace, seed, nextPose); scenery(lv.theme);
   players.forEach((p) => { p.begin(course.obstacles, course.speed); p.onVerdict = (v) => { if (adaptive()) { tempo.note(v); drawStage(); } }; });
   tempo.next(); speed = course.speed * (adaptive() ? tempo.at(players[0].upcoming) : 1);
   screen(''); hudOn(true); drawStage(); countdown(() => audio.startMusic(lv.theme));
 }
-function drawStage() { $('#stage').innerHTML = quiz ? `${SUBJECTS[quiz].label} 퀴즈` : `${drill ? `${DRILLS[drill].label} 연습` : `${level + 1}단계`}${adaptive() ? `<small>빠르기 ${Math.round(tempo.rate * 100)}%</small>` : ''}`; }
+function drawStage() { $('#stage').innerHTML = quiz ? `${esc(quizName())} 퀴즈` : `${drill ? `${DRILLS[drill].label} 연습` : `${level + 1}단계`}${adaptive() ? `<small>빠르기 ${Math.round(tempo.rate * 100)}%</small>` : ''}`; }
 function countdown(then?: () => void) {
   mode = 'count'; let n = 3; clearInterval(countTimer);
   const tick = () => { if (n > 0) { $('#count').textContent = String(n--); audio.sfx.count(false); } else { clearInterval(countTimer); $('#count').textContent = ''; audio.sfx.count(true); mode = 'play'; players.forEach((p) => (p.lostSince = 0)); then?.(); } };
@@ -359,6 +427,7 @@ if (import.meta.env.DEV) Object.assign(window, { __game: { audio, cam, get playe
 (async () => {
   try {
     await kit.load(); renderer = createRenderer($<HTMLCanvasElement>('#gl')); players = [new Player(0, cam, renderer, kit)];
-    addEventListener('resize', layout); title(); requestAnimationFrame(frame);
+    addEventListener('resize', layout); if (!openLink()) title(); requestAnimationFrame(frame);
+    addEventListener('hashchange', () => { if (['title', 'pick'].includes(mode)) { cam.stop(); openLink(); } });
   } catch (e) { console.error(e); screen('<section class="panel"><h2>3D 화면을 열지 못했어요</h2><p>브라우저 설정에서 하드웨어 가속을 켠 뒤 새로 고침해 주세요.</p></section>'); }
 })();

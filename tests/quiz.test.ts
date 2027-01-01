@@ -30,6 +30,7 @@ describe('퀴즈 달리기', () => {
     const r = emptyRecords(), t = (n: number) => ({ ...newTally(), perfect: n, miss: 10 - n }); addQuiz(r, 'word', t(7)); expect(award(r, '2027-01-01')).toEqual([]);
     addQuiz(r, 'word', t(10)); addQuiz(r, 'word', t(3)); expect(r.quiz).toMatchObject({ right: 20, best: { word: 10, easy: 0 } }); expect(award(r, '2027-01-01')).toEqual(['quiz10']);
     for (let i = 0; i < 8; i++) addQuiz(r, 'easy', t(10)); expect(award(r, '2027-01-01')).toEqual(['quiz100']); expect(parseRecords(JSON.stringify(r))).toEqual(r);
+    const mine = emptyRecords(); addQuiz(mine, null, t(10)); expect(mine.quiz).toEqual({ right: 10, best: { easy: 0, hard: 0, word: 0, mix: 0 } }); // 직접 만든 문제는 맞힌 수만
     const { quiz: _, ...old } = { ...emptyRecords(), moves: { jumps: 7, squats: 8, steps: 9, punches: 1 } }; expect(parseRecords(JSON.stringify(old))).toMatchObject({ moves: { jumps: 7 }, quiz: { right: 0 } });
   });
 });

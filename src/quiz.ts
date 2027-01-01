@@ -1,11 +1,13 @@
 /** 퀴즈 달리기: 문제 만들기와 정답 문 코스. 화면과 무관한 순수 로직입니다. */
+import type { Pack } from './pack';
 import { PACE, rng, type Level, type Obstacle, type Pace } from './course';
 
 /** answer: -1 = 왼쪽이 정답, 1 = 오른쪽이 정답 */
 export interface Question { q: string; ask: string; left: string; right: string; answer: -1 | 1 }
 export type Subject = 'easy' | 'hard' | 'word' | 'mix';
 export const QUIZ_COUNT = 10;
-const level = (name: string, theme: number): Level => ({ name, sub: '', kinds: ['quiz'], fresh: [], sprints: [], count: QUIZ_COUNT, speed: 8, /** 문제를 읽고 풀 시간 */ every: 6, theme });
+export const PACK_THEME = 2;
+export const level = (name: string, theme: number): Level => ({ name, sub: '', kinds: ['quiz'], fresh: [], sprints: [], count: QUIZ_COUNT, speed: 8, every: 6, theme });
 export const SUBJECTS: Record<Subject, { label: string; art: string; level: Level }> = {
   easy: { label: '구구단 2~5단', art: '3×4', level: level('구구단 2~5단', 0) },
   hard: { label: '구구단 6~9단', art: '7×8', level: level('구구단 6~9단', 3) },
@@ -37,23 +39,34 @@ function word(r: () => number): Raw {
   const [en, ko] = set[n], [en2, ko2] = set[(n + 1 + Math.floor(r() * (set.length - 1))) % set.length];
   return r() < 0.5 ? { key: en, q: en, ask: '무슨 뜻일까요?', right: ko, wrong: ko2 } : { key: en, q: ko, ask: '영어로 무엇일까요?', right: en, wrong: en2 };
 }
-/** 겹치지 않는 문제를 만듭니다. 정답은 좌우에 반반 나오고, 같은 쪽이 네 번 이어지지 않습니다. */
-export function makeQuestions(subject: Subject, seed: number, count = QUIZ_COUNT): Question[] {
-  const r = rng(seed), seen = new Set<string>(), out: Question[] = [];
+/** 정답 쪽을 정합니다. 좌우에 반반 나오고, 같은 쪽이 네 번 이어지지 않습니다. */
+function place(raws: Omit<Raw, 'key'>[], r: () => number): Question[] {
   let sides: (-1 | 1)[];
-  do { sides = Array.from({ length: count }, (_, i) => ({ s: (i % 2 ? 1 : -1) as -1 | 1, o: r() })).sort((a, b) => a.o - b.o).map((v) => v.s); } while (sides.some((s, i) => i > 2 && s === sides[i - 1] && s === sides[i - 2] && s === sides[i - 3]));
-  while (out.length < count) {
-    const raw = subject === 'easy' ? times(r, 2, 5) : subject === 'hard' ? times(r, 6, 9) : subject === 'word' || out.length % 2 ? word(r) : times(r, 2, 9);
-    if (seen.has(raw.key)) continue; seen.add(raw.key);
-    const answer = sides[out.length]; out.push({ q: raw.q, ask: raw.ask, left: answer < 0 ? raw.right : raw.wrong, right: answer < 0 ? raw.wrong : raw.right, answer });
+  do { sides = raws.map((_, i) => ({ s: (i % 2 ? 1 : -1) as -1 | 1, o: r() })).sort((a, b) => a.o - b.o).map((v) => v.s); } while (sides.some((s, i) => i > 2 && s === sides[i - 1] && s === sides[i - 2] && s === sides[i - 3]));
+  return raws.map(({ q, ask, right, wrong }, i) => ({ q, ask, left: sides[i] < 0 ? right : wrong, right: sides[i] < 0 ? wrong : right, answer: sides[i] }));
+}
+/** 겹치지 않는 문제를 만듭니다. */
+export function makeQuestions(subject: Subject, seed: number, count = QUIZ_COUNT): Question[] {
+  const r = rng(seed), out = new Map<string, Raw>();
+  while (out.size < count) {
+    const raw = subject === 'easy' ? times(r, 2, 5) : subject === 'hard' ? times(r, 6, 9) : subject === 'word' || out.size % 2 ? word(r) : times(r, 2, 9);
+    if (!out.has(raw.key)) out.set(raw.key, raw);
   }
-  return out;
+  return place([...out.values()], r);
+}
+/** 직접 만든 문제: 모두 한 번씩, 순서를 섞어서 냅니다. */
+export function packQuestions(p: Pack, seed: number): Question[] {
+  const r = rng(seed), mixed = p.items.map((i) => ({ i, o: r() })).sort((a, b) => a.o - b.o).map((v) => v.i);
+  return place(mixed.map(({ q, a, x }) => { const others = p.items.map((o) => o.a).filter((v) => v !== a); return { q, ask: '', right: a, wrong: x || others[Math.floor(r() * others.length)] }; }), r);
 }
 export const solution = (q: Question) => (q.answer < 0 ? q.left : q.right);
 
-/** 정답 문 코스. 문제마다 읽고 풀 시간이 같도록 같은 간격으로 놓습니다. */
-export function buildQuiz(subject: Subject, pace: Pace, seed: number): { obstacles: Obstacle[]; length: number; speed: number } {
-  const lv = SUBJECTS[subject].level, speed = lv.speed / Math.sqrt(PACE[pace]), step = lv.every * PACE[pace] * speed;
-  const obstacles = makeQuestions(subject, seed).map((quiz, id): Obstacle => ({ id, kind: 'quiz', d: step * (id + 1) + speed, quiz }));
-  return { obstacles, length: obstacles.at(-1)!.d + speed * 2, speed };
+/** 읽고 풀 시간(초). 긴 문제는 더 줍니다. */
+export const readTime = (q: Question) => 6 + Math.min(4, Math.max(0, [...q.q].length - 12) * 0.12);
+/** 정답 문 코스 */
+export function layQuiz(questions: Question[], lv: Level, pace: Pace): { obstacles: Obstacle[]; length: number; speed: number } {
+  const speed = lv.speed / Math.sqrt(PACE[pace]); let d = speed;
+  const obstacles = questions.map((quiz, id): Obstacle => ({ id, kind: 'quiz', d: (d += readTime(quiz) * PACE[pace] * speed), quiz }));
+  return { obstacles, length: d + speed * 2, speed };
 }
+export const buildQuiz = (subject: Subject, pace: Pace, seed: number) => layQuiz(makeQuestions(subject, seed), SUBJECTS[subject].level, pace);

@@ -52,7 +52,7 @@ function poseWallTexture(pose: PoseName, flip: boolean) {
 function signTexture(text: string, color: string) {
   const c = document.createElement('canvas'); c.width = 768; c.height = 320; const g = c.getContext('2d')!;
   g.fillStyle = color; g.fillRect(0, 0, 768, 320); g.strokeStyle = '#1c2250'; g.lineWidth = 24; g.strokeRect(12, 12, 744, 296);
-  let s = 220; const font = () => { g.font = `${s}px Jua, sans-serif`; }; font(); while (s > 60 && g.measureText(text).width > 660) { s -= 8; font(); }
+  let s = 220; const font = () => { g.font = `${s}px Jua, sans-serif`; }; font(); while (s > 44 && g.measureText(text).width > 660) { s -= 8; font(); }
   g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; g.lineWidth = 26; g.strokeText(text, 384, 168); g.fillStyle = '#fff'; g.fillText(text, 384, 168);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
 }

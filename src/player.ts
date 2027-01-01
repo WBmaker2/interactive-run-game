@@ -76,10 +76,10 @@ export class Player {
     }
     this.pending = this.pending.filter((p) => !p.ob.verdict);
     const up = obs.find((o) => !o.verdict && o.d > dist - 1), cue = this.$('.cue');
-    if (up?.quiz && up.d - dist < sp * 5.6) { // 퀴즈는 일찍부터 크게 보여 줍니다.
+    if (up?.quiz && (up.id > 0 || up.d - dist < sp * 6)) { // 퀴즈는 앞 문제를 지나자마자 크게 보여 줍니다.
       if (this.cueFor !== up.id) {
-        this.cueFor = up.id; const { q, ask, left, right } = up.quiz, [l, m, r] = [left, q, right].map((t) => { const e = document.createElement('b'); e.textContent = t; return e.outerHTML; });
-        cue.innerHTML = `<div class="q">${m}<small>${ask}</small></div><div class="pick"><span>${icon('left', '#fff')}${l}</span><span>${r}${icon('right', '#fff')}</span></div>`; cue.style.background = ''; cue.className = 'cue quiz on'; if (!this.id) audio.sfx.cue();
+        this.cueFor = up.id; const { q, ask, left, right } = up.quiz, [l, m, r] = [left, q, right].map((t) => { const e = document.createElement('b'), n = [...t].length; e.textContent = t; e.className = n > 14 ? 'long' : n > 6 ? 'mid' : ''; return e.outerHTML; });
+        cue.innerHTML = `<div class="q">${m}${ask ? `<small>${ask}</small>` : ''}</div><div class="pick"><span>${icon('left', '#fff')}${l}</span><span>${r}${icon('right', '#fff')}</span></div>`; cue.style.background = ''; cue.className = 'cue quiz on'; if (!this.id) audio.sfx.cue();
       }
       cue.querySelectorAll('.pick span').forEach((e, i) => e.classList.toggle('on', st.lane === (i ? 1 : -1)));
     } else if (up && !up.quiz && (up.start ?? up.d) - dist < sp * 1.75) {
