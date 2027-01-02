@@ -1,5 +1,6 @@
 /** 카메라 연결 + MediaPipe 관절 인식 + 몸만 오려낸 이미지 만들기. 영상은 이 브라우저 밖으로 나가지 않습니다. */
 import { sameBody, type Spot } from './motion';
+import { Flow } from './alive';
 import { FilesetResolver, PoseLandmarker, type NormalizedLandmark, type Landmark, type MPMask } from '@mediapipe/tasks-vision';
 
 const LOCAL = 'models/pose_landmarker_full.task';
@@ -8,7 +9,7 @@ const REMOTE = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/
 /** 카메라 영상 하나. 2인 대결에서는 두 '눈'이 이 영상을 반씩 나누어 봅니다. */
 export class Camera {
   video = document.createElement('video');
-  private stream: MediaStream | null = null;
+  private flow = new Flow(this.video); private stream: MediaStream | null = null;
   async open(deviceId?: string, testVideo?: string | null, wide = false) {
     this.stop();
     const v = this.video;
@@ -21,12 +22,14 @@ export class Camera {
       });
       v.srcObject = this.stream;
     }
-    await v.play();
+    this.flow.reset(); await v.play();
   }
   /** 카메라가 켜져 있는지 */
   get live() { return !!this.stream?.active; }
   /** 켜 둔 카메라의 연결이 끊어졌는지(선이 빠지거나 다른 앱이 가져간 경우) */
   get ended() { return !!this.stream && !this.stream.active; }
+  /** 연결은 살아 있는데 화면만 멈췄는지. 카메라를 쓰는 동안 매 화면마다 봅니다. */
+  get stuck() { return !!this.stream?.active && this.flow.stuck(performance.now()); }
   stop() { this.stream?.getTracks().forEach((t) => t.stop()); this.stream = null; this.video.srcObject = null; }
   async devices() { return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'); }
 }

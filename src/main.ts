@@ -1,3 +1,5 @@
+import { Awake } from './alive';
+import { disk } from './disk';
 import '@fontsource/jua/korean-400.css'; import '@fontsource/jua/latin-400.css';
 import '@fontsource/black-han-sans/korean-400.css'; import '@fontsource/black-han-sans/latin-400.css';
 import './style.css';
@@ -20,7 +22,9 @@ import * as voice from './say';
 import { createRenderer, Kit, type ViewMode } from './world';
 
 const $ = <E extends HTMLElement = HTMLElement>(s: string) => document.querySelector<E>(s)!;
-const store = { get: (k: string, d: string) => localStorage.getItem(k) ?? d, set: (k: string, v: string) => localStorage.setItem(k, v) };
+const store = { get: (k: string, d: string) => disk.getItem(k) ?? d, set: (k: string, v: string) => disk.setItem(k, v) };
+/** 창을 닫아도 남게 저장했으면 true */
+const keep = (k: string, v: unknown, what: string) => { const ok = store.set(k, JSON.stringify(v)); if (!ok) console.warn(`${what} 저장하지 못했어요.`); return ok; };
 const testVideo = import.meta.env.DEV ? new URLSearchParams(location.search).get('video') : null;
 
 const cam = new Camera(), kit = new Kit();
@@ -69,7 +73,7 @@ let frames = { t: 0, n: 0, fps: 0 };
 const quality = new Quality(Number(store.get('sky-run-look', '0')));
 /** 카메라 연결이 끊기면 달리기를 멈추고 다시 연결하게 합니다. */
 const lost = new LostCam({
-  ended: () => cam.ended, lost: () => { pause(); voice.hush(); cam.stop(); players.forEach((p) => p.eye.reset()); }, look: 'panel', quit: () => leave(),
+  ended: () => cam.ended, stuck: () => cam.stuck, lost: () => { pause(); voice.hush(); cam.stop(); players.forEach((p) => p.eye.reset()); }, look: 'panel', quit: () => leave(),
   open: () => { const id = store.get('camera', ''); return cam.open(id || undefined, testVideo, duo()).catch((e) => { if (id) return cam.open(undefined, testVideo, duo()); throw e; }); },
 });
 const nextPose = poseDeck();
@@ -77,16 +81,16 @@ const nextPose = poseDeck();
 const KEY = 'sky-run-records';
 /** 이름별 기록. 이름을 고르지 않았으면 예전부터 쓰던 자리(KEY, best)에 쌓습니다. */
 const PEOPLE = 'sky-run-people', people = folk.parsePeople(store.get(PEOPLE, ''));
-const savePeople = () => { try { store.set(PEOPLE, JSON.stringify(people)); return true; } catch (e) { console.warn('이름별 기록을 저장하지 못했어요.', e); return false; } };
+const savePeople = () => keep(PEOPLE, people, '이름별 기록을');
 const guest = () => ({ best: Number(store.get('best', '0')) || 0, records: parseRecords(store.get(KEY, '')) });
 const myRecords = () => folk.current(people)?.records ?? guest().records;
 const bestOf = () => folk.current(people)?.best ?? guest().best;
-function setBest(n: number) { const p = folk.current(people); if (p) { p.best = n; savePeople(); } else if (n) store.set('best', String(n)); else localStorage.removeItem('best'); }
+function setBest(n: number) { const p = folk.current(people); if (p) { p.best = n; savePeople(); } else if (n) store.set('best', String(n)); else disk.removeItem('best'); }
 /** 처음 배우기를 마쳤거나 건너뛴 사람인지. 이름마다 따로 기억합니다. */
 const learned = () => { const p = folk.current(people); return p ? !!p.learned : store.get('learned', '0') === '1'; };
 function setLearned() { const p = folk.current(people); if (p) { p.learned = true; savePeople(); } else store.set('learned', '1'); }
 let records = myRecords();
-const saveRecords = () => { const p = folk.current(people); if (p) { p.records = records; savePeople(); return; } try { store.set(KEY, JSON.stringify(records)); } catch (e) { console.warn('기록을 저장하지 못했어요.', e); } };
+const saveRecords = () => { const p = folk.current(people); if (p) { p.records = records; savePeople(); return; } keep(KEY, records, '기록을'); };
 const today = () => new Date().toLocaleDateString('sv-SE'); // 2027-01-01 모양
 
 // ---------- 화면 ----------
@@ -137,7 +141,7 @@ function title() {
 }
 
 // ---------- 수업용 모드 ----------
-const saveClass = () => { try { if (klass) store.set(CLASS, JSON.stringify(klass)); return true; } catch (e) { console.warn('명단을 저장하지 못했어요.', e); return false; } };
+const saveClass = () => !klass || keep(CLASS, klass, '명단을');
 const member = ([g, m]: Turn) => klass!.groups[g].members[m];
 const whoName = (t: Turn) => `${klass!.groups[t[0]].name} ${member(t).name}`;
 const board = (list: Standing[]) => { const avg = uneven(list); return `<table class="rounds"><tr><th>모둠</th><th>등수</th><th>모둠 점수</th>${avg ? '<th>한 사람 평균</th>' : ''}<th>뛴 사람</th></tr>${list.map((s) => `<tr><th>${esc(s.name)}</th><td>${s.runs ? `${s.rank}등` : ''}</td><td>${s.sum.toLocaleString()}</td>${avg ? `<td>${s.avg.toLocaleString()}</td>` : ''}<td>${s.runs}/${klass!.groups[s.at].members.length}명</td></tr>`).join('')}</table>${avg && !nextTurn(klass!) ? '<p class="hint">모둠마다 뛴 사람 수가 달라서 한 사람 평균으로 등수를 매겼어요.</p>' : ''}`; };
@@ -161,7 +165,7 @@ function classHome() {
   if (next) $('#go').onclick = () => startTurn(next); else $('#final').onclick = classFinal;
   $('#warm').onclick = () => stretch('warm'); $('#cool').onclick = () => stretch('cool'); $('#edit').onclick = editClass; $('#home').onclick = title;
   const sure = (id: string, ask: string, f: () => void) => { const b = document.querySelector<HTMLButtonElement>(id); if (b) b.onclick = () => { if (b.dataset.sure) return f(); b.dataset.sure = '1'; b.textContent = ask; }; };
-  sure('#reset', '정말 점수를 지울까요?', () => { restart(k); saveClass(); classHome(); }); sure('#wipe', '정말 이름과 점수를 모두 지울까요?', () => { localStorage.removeItem(CLASS); title(); });
+  sure('#reset', '정말 점수를 지울까요?', () => { restart(k); saveClass(); classHome(); }); sure('#wipe', '정말 이름과 점수를 모두 지울까요?', () => { disk.removeItem(CLASS); title(); });
 }
 function editClass() {
   mode = 'pick'; const old = klass?.groups ?? [], first = old.length ? old.map((g) => ({ name: g.name, members: g.members.map((m) => m.name) })) : Array.from({ length: 4 }, (_, i) => ({ name: `${i + 1}모둠`, members: [] as string[] }));
@@ -287,7 +291,7 @@ function pickPerson() {
     if (fixing) { const old = fixing; folk.rename(people, old, name); if (!savePeople()) { folk.rename(people, name, old); return err(lost); } return pickPerson(); }
     const carry = some && $<HTMLInputElement>('#carry').checked, was = people.now; folk.add(people, name, carry ? g : undefined);
     if (!savePeople()) { folk.remove(people, name); people.now = was; return err(lost); }
-    if (carry) { localStorage.removeItem(KEY); localStorage.removeItem('best'); } // 새 이름으로 저장된 것을 확인한 뒤에만 옛 자리를 비웁니다.
+    if (carry) { disk.removeItem(KEY); disk.removeItem('best'); } // 새 이름으로 저장된 것을 확인한 뒤에만 옛 자리를 비웁니다.
     use();
   };
 }
@@ -313,7 +317,7 @@ function pickQuiz() {
 }
 function startQuiz() { const n = quizWay === '1' ? 1 : 2; team = quizWay === 'team'; if (set && players.length === n) quizIntro(); else void setup(n); }
 function playPack(p: Pack) { quiz = 'mine'; pack = p; startQuiz(); }
-function savePacks() { try { store.set(PACKS, JSON.stringify(packs)); return true; } catch (e) { console.warn('문제를 저장하지 못했어요.', e); return false; } }
+function savePacks() { return keep(PACKS, packs, '문제를'); }
 
 /** 링크를 복사하고, 복사가 막힌 브라우저에서도 쓸 수 있게 주소를 함께 보여 줍니다. */
 async function shareLink(p: Pack, at: HTMLElement) {
@@ -685,12 +689,15 @@ function gesture(dt: number) {
   if (b) b.style.background = hold ? `linear-gradient(90deg, var(--teal) ${hold * 90}%, var(--sun) 0)` : '';
   if (hold > 1.1) { audio.sfx.good(); primary(); }
 }
+/** 몸으로 노는 동안 컴퓨터 화면이 꺼지지 않게 합니다. */
+const awake = new Awake();
 let last = performance.now();
 function frame(now: number) {
   requestAnimationFrame(frame);
   const real = (now - last) / 1000, dt = Math.min(0.05, real); last = now;
   frames.n++; if (now - frames.t > 1000) { frames = { t: now, n: 0, fps: frames.n * 1000 / (now - frames.t) }; document.documentElement.dataset.fps = frames.fps.toFixed(0); }
   const gone = lost.check(!['title', 'pick', 'result', 'final'].includes(mode)); // 결과 화면은 다음으로 넘어갈 때 알려 줍니다.
+  awake.set(!gone && !['title', 'pick', 'paused', 'final'].includes(mode));
   if (!gone) { look(now); gesture(dt); if (mode === 'learn') teach(dt); }
   if (mode === 'play' && quality.tick(real)) { store.set('sky-run-look', String(quality.level)); layout(); }
   if (mode === 'play') {

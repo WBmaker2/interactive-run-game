@@ -1,4 +1,5 @@
 /** 영어 낱말 읽어 주기. 글자를 서버로 보내는 음성(localService 가 아닌 것)은 쓰지 않고, 이 컴퓨터에 들어 있는 음성만 씁니다. */
+import { disk } from './disk';
 import type { Question } from './quiz';
 type Voice = Pick<SpeechSynthesisVoice, 'name' | 'lang' | 'localService' | 'default'>;
 const GOOD = ['Samantha', 'Ava', 'Allison', 'Susan', 'Zoe', 'Alex', 'Microsoft Zira', 'Microsoft Jenny', 'Microsoft Aria', 'Microsoft David', 'Karen', 'Daniel', 'Moira'];
@@ -16,13 +17,13 @@ export const before = (q: Question) => (english(q.q) ? q.q : null);
 export const after = (q: Question) => { const a = q.answer < 0 ? q.left : q.right; return english(a) ? a : null; };
 
 const synth = typeof speechSynthesis === 'undefined' ? null : speechSynthesis;
-let voice: SpeechSynthesisVoice | null = null, on = typeof localStorage === 'undefined' || localStorage.getItem('say') !== '0';
+let voice: SpeechSynthesisVoice | null = null, on = disk.getItem('say') !== '0';
 const load = () => { voice = synth ? pickVoice(synth.getVoices()) : null; };
 load(); synth?.addEventListener?.('voiceschanged', load);
 /** 쓸 수 있는 영어 음성이 이 컴퓨터에 있는지 */
 export const ready = () => { if (!voice) load(); return !!voice; };
 export const enabled = () => on && ready();
-export function setEnabled(v: boolean) { on = v; localStorage.setItem('say', v ? '1' : '0'); if (!v) hush(); }
+export function setEnabled(v: boolean) { on = v; disk.setItem('say', v ? '1' : '0'); if (!v) hush(); }
 /** busy: 읽는 동안 배경음악을 줄이는 데 씁니다. */
 export function say(text: string, busy: (b: boolean) => void = () => {}) {
   if (!synth || !ready()) return;
