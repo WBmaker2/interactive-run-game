@@ -1,4 +1,5 @@
 import { Awake } from './alive';
+import { offlineNote, startOffline } from './offline';
 import { disk } from './disk';
 import '@fontsource/jua/korean-400.css'; import '@fontsource/jua/latin-400.css';
 import '@fontsource/black-han-sans/korean-400.css'; import '@fontsource/black-han-sans/latin-400.css';
@@ -136,7 +137,7 @@ function title() {
     ${seg('view', '내 모습을 보여 주는 방식', VIEWS, view, (v) => void setView(v))}
     ${seg<Pace>('pace', '빠르기', [['easy', '천천히'], ['normal', '보통'], ['fast', '빠르게']], pace, (v) => { pace = v; store.set('pace', v); })}
     ${seg('auto', '실력에 맞춰 조절 (혼자)', [['1', '켜기'], ['0', '끄기']], auto ? '1' : '0', (v) => { auto = v === '1'; store.set('auto', v); })}</div>
-    ${best ? `<p class="lead" style="margin:8px 0 0;font-size:19px">혼자 하기 최고 점수 ${best.toLocaleString()}점</p>` : ''}<p class="hub"><a href="https://wbmaker2.github.io/3d-webcam-game-hub/">다른 웹캠 게임 보기</a></p></section>`, false, () => void setup(1));
+    ${best ? `<p class="lead" style="margin:8px 0 0;font-size:19px">혼자 하기 최고 점수 ${best.toLocaleString()}점</p>` : ''}<p class="hub"><a href="https://wbmaker2.github.io/3d-webcam-game-hub/">다른 웹캠 게임 보기</a> ${offlineNote()}</p></section>`, false, () => void setup(1));
   $('#duo').onclick = () => void setup(2); $('#team').onclick = () => { team = true; void setup(2); }; $('#person').onclick = pickPerson; $('#quiz').onclick = pickQuiz; $('#klass').onclick = openClass; $('#drills').onclick = pick; $('#learn').onclick = () => { learn = true; void setup(1); }; $('#records').onclick = showRecords;
 }
 
@@ -691,6 +692,7 @@ function gesture(dt: number) {
 }
 /** 몸으로 노는 동안 컴퓨터 화면이 꺼지지 않게 합니다. */
 const awake = new Awake();
+startOffline(() => mode !== 'title'); // 인터넷 없이 하기와 새 버전 알림
 let last = performance.now();
 function frame(now: number) {
   requestAnimationFrame(frame);
