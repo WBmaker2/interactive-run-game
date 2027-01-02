@@ -7,7 +7,7 @@ const score = (n: number) => { const r = emptyRecords(); addStage(r, 0, { ...new
 describe('이름별 기록', () => {
   it('이름마다 기록이 섞이지 않고, 저장했다가 그대로 읽는다', () => {
     const p = parsePeople(null); add(p, '별'); add(p, '달'); expect(p.now).toBe('달');
-    addStage(current(p)!.records, 0, { ...newTally(), perfect: 9, score: 500 }); current(p)!.best = 500; find(p, '별')!.style = 'chair';
+    addStage(current(p)!.records, 0, { ...newTally(), perfect: 9, score: 500 }); current(p)!.best = 500; find(p, '별')!.style = 'chair'; find(p, '달')!.learned = true;
     expect(hasRecords(find(p, '별')!.records)).toBe(false); expect(parsePeople(JSON.stringify(p))).toEqual(p);
   });
   it('이름 없이 쌓은 기록을 새 이름이 이어받는다', () => { const p = parsePeople(''); add(p, '해', { best: 700, records: score(300) }); expect(current(p)).toMatchObject({ best: 700, records: score(300) }); });

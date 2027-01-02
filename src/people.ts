@@ -3,7 +3,7 @@ import type { Style } from './motion';
 import { clean } from './pack';
 import { emptyRecords, parseRecords, type Records } from './records';
 
-export interface Person { name: string; /** 한 번에 모은 최고 점수 */ best: number; /** 움직임 방식. 온몸으로 하면 적지 않습니다 */ style?: Style; records: Records }
+export interface Person { name: string; /** 한 번에 모은 최고 점수 */ best: number; /** 움직임 방식. 온몸으로 하면 적지 않습니다 */ style?: Style; /** 처음 배우기를 마쳤거나 건너뜀 */ learned?: true; records: Records }
 /** now 는 지금 하는 사람. 빈 글자면 이름 없이 하는 중이고, 그 기록은 예전처럼 따로 저장됩니다. */
 export interface People { now: string; list: Person[] }
 export const PEOPLE = { max: 30, name: 10 };
@@ -16,7 +16,7 @@ export function parsePeople(text: string | null): People {
   if (!v || !Array.isArray(v.list)) return out;
   for (const p of v.list as Partial<Person>[]) {
     const name = typeof p?.name === 'string' ? cut(p.name) : ''; if (!name || find(out, name) || out.list.length >= PEOPLE.max) continue;
-    out.list.push({ name, best: typeof p.best === 'number' && p.best > 0 ? Math.floor(p.best) : 0, ...(p.style === 'quiet' || p.style === 'chair' ? { style: p.style } : {}), records: parseRecords(JSON.stringify(p.records ?? null)) });
+    out.list.push({ name, best: typeof p.best === 'number' && p.best > 0 ? Math.floor(p.best) : 0, ...(p.style === 'quiet' || p.style === 'chair' ? { style: p.style } : {}), ...(p.learned === true ? { learned: true as const } : {}), records: parseRecords(JSON.stringify(p.records ?? null)) });
   }
   if (typeof v.now === 'string' && find(out, v.now)) out.now = v.now;
   return out;

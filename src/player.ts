@@ -72,13 +72,15 @@ export class Player {
   /** 새 단계 시작. 대결에서도 두 선수가 똑같은 장애물을 만나도록 같은 코스를 받아 복사해 씁니다. */
   begin(obs: Obstacle[], speed: number) {
     this.obstacles = obs.map((o) => adapt(o, this.style)); this.tally = newTally(); this.pending = []; this.watch = null; this.hints = []; this.nextOb = 0; this.cueFor = -1; this.lostSince = 0; this.base = speed;
-    const s = this.tracker.state; this.lastSteps = s.steps; this.lastPunches = s.punches; this.start = { jumps: s.jumps, squats: s.squats, steps: s.steps, punches: s.punches };
+    const s = this.tracker.state; this.lastSteps = s.steps; this.lastPunches = s.punches; this.mark();
     this.world.setCourse(this.obstacles, speed); this.drawScore();
   }
   private drawScore() { this.$('.score strong').textContent = this.tally.score.toLocaleString(); this.$('.combo').textContent = this.tally.combo > 1 ? `${this.tally.combo} 콤보` : ''; }
   private pop(text: string, color: string) { const p = this.$('.pop'); p.textContent = text; p.style.color = color; p.className = 'pop'; void p.offsetWidth; p.className = 'pop on'; }
   celebrate(n = 40) { this.world.burst(this.world.player.position.clone().setY(2.4), n); }
 
+  /** 지금부터 움직인 횟수를 새로 셉니다. */
+  mark() { const s = this.tracker.state; this.start = { jumps: s.jumps, squats: s.squats, steps: s.steps, punches: s.punches }; }
   /** 아직 지나지 않은 다음 장애물 */
   get upcoming() { return this.obstacles.find((o) => !o.verdict); }
   /** 장애물 판정과 안내 */
@@ -128,18 +130,18 @@ export class Player {
 
   /** 매 프레임: 거울, 캐릭터, 3D 화면 */
   render(o: { now: number; dt: number; dist: number; speed: number; view: ViewMode; mode: string; hideRoom: boolean }) {
-    const { now, dt, mode, view } = o, st = this.tracker.state, playing = mode === 'play';
+    const { now, dt, mode, view } = o, st = this.tracker.state, playing = mode === 'play', moving = playing || mode === 'learn'; // 배우는 중에는 길이 멈춰 있어도 몸은 따라 움직입니다.
     if (!st.visible) { st.airborne = false; st.duck = false; }
     const mir = this.$('.mirror'), show = !['title', 'pick', 'setup'].includes(mode); mir.hidden = !show;
     if (show) {
       const c = this.$<HTMLCanvasElement>('.mirror canvas'), h = this.eye.part === 'full' ? 360 : 600; if (c.height !== h) c.height = h;
       const g = c.getContext('2d')!; g.clearRect(0, 0, c.width, c.height); this.drawMirror(g, 0, c.width, c.height, false, o.hideRoom); mir.lastElementChild!.textContent = this.status();
     }
-    if (st.jumpAt !== this.jumpSeen) { this.jumpSeen = st.jumpAt; if (playing) { this.jumpT = 0; audio.sfx.jump(); } }
+    if (st.jumpAt !== this.jumpSeen) { this.jumpSeen = st.jumpAt; if (moving) { this.jumpT = 0; audio.sfx.jump(); } }
     if (this.jumpT >= 0) { this.jumpT += dt; if (this.jumpT > 0.68) this.jumpT = -1; }
     const arc = this.jumpT >= 0 ? 4 * 1.2 * (this.jumpT / 0.68) * (1 - this.jumpT / 0.68) : 0, jumpY = Math.max(arc, st.airborne ? st.rise * 0.5 : 0);
     const off = Math.sign(st.offset) * Math.max(0, Math.abs(st.offset) - T.dead); // 가운데 근처의 작은 흔들림은 무시
-    const targetX = Math.max(-2.1, Math.min(2.1, off * 2.6)); this.px += ((playing || mode === 'count' ? targetX : 0) - this.px) * (1 - Math.exp(-dt * 14));
+    const targetX = Math.max(-2.1, Math.min(2.1, off * 2.6)); this.px += ((moving || mode === 'count' ? targetX : 0) - this.px) * (1 - Math.exp(-dt * 14));
     const menu = ['title', 'pick', 'setup', 'intro', 'result', 'final'].includes(mode);
     this.avatar.update({ chair: this.style === 'chair', world: show ? this.eye.world : null, run: st.run, airborne: st.airborne || this.jumpT >= 0, duck: st.duck, jumpY, dt, punch: st.punchAt, punchSide: st.punchSide, running: playing || mode === 'title', cadence: st.cadence, stepAt: st.stepAt, stepSide: st.stepSide });
     this.avatar.group.position.y = 0.02;
