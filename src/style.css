@@ -215,3 +215,8 @@ body:not(.duo) .cue.boss { left: 27%; }
 #say { min-height: 3em; margin: 10px 0; } .coach .row { justify-content: center; gap: 10px; } .coach .btn { padding: 6px 14px 8px; font-size: 18px; box-shadow: 0 4px 0 var(--ink); }
 @media (max-width: 760px) { #screen:has(.coach) { align-items: flex-start; } .coach { max-width: none; margin: 0; } .coach .figure, .coach .figure svg { height: 96px; } }
 .title .btn:not(.main) { padding: 10px 18px 12px; font-size: clamp(17px, 1.6vw, 22px); }
+
+/* 카메라 끊김 */
+#lost { position: fixed; inset: 0; z-index: 20; display: flex; padding: 24px; background: rgb(28 34 80 / .55); overflow-y: auto; } #lost .panel { max-width: 600px; } #lost .row { margin-top: 20px; } #lost .err:empty { display: none; }
+
+.hub { margin-top: 12px; } .hub a { display: inline-block; color: var(--ink); background: var(--paper); border-radius: 10px; padding: 4px 12px 6px; font-size: 18px; text-underline-offset: 3px; }

@@ -6,7 +6,7 @@ import { settled, sway, TILE, rng, type Obstacle, type Verdict } from './course'
 
 export function createRenderer(canvas: HTMLCanvasElement) {
   const r = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  r.setPixelRatio(Math.min(devicePixelRatio, 1.75)); r.shadowMap.enabled = true; return r;
+  r.shadowMap.enabled = true; return r; // 선명도는 main.ts 의 layout 이 그림 품질에 맞춰 정합니다.
 }
 export type ViewMode = 'avatar' | 'me' | 'fps';
 export class Kit {
@@ -78,6 +78,8 @@ export class World {
   private shadow: THREE.Mesh; private theme = THEMES[0]; private shake = 0; private poseTex = new Map<string, THREE.Texture>();
   private m4 = new THREE.Matrix4(); private q = new THREE.Quaternion(); private lineSeed: { x: number; y: number; z: number }[] = [];
 
+  /** 그림자의 크기. 0이면 그림자를 그리지 않습니다. 이 길은 좁아서 1024면 충분합니다. */
+  setShadow(size: number) { const s = this.sun.shadow, n = Math.min(1024, size); this.sun.castShadow = n > 0; if (n && s.mapSize.x !== n) { s.mapSize.set(n, n); s.map?.dispose(); s.map = null; } }
   constructor(private renderer: THREE.WebGLRenderer, private kit: Kit) {
     this.scene.fog = new THREE.Fog(0xffffff, 45, 165);
     this.sun.position.set(-7, 16, 9); this.sun.castShadow = true; this.sun.shadow.mapSize.set(1024, 1024);

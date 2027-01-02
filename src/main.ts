@@ -11,6 +11,8 @@ import { FIT, type PoseName, type Style } from './motion';
 import { drillName, drillTip, isStyle, move, STYLE_IDS, STYLES } from './style';
 import { Camera } from './pose';
 import * as folk from './people';
+import { LostCam } from './lost';
+import { LOOKS, Quality } from './quality';
 import { addDrill, addMoves, addQuiz, addStage, award, BADGE_IDS, BADGES, emptyRecords, MOVES, parseRecords, type Badge } from './records';
 import { checkPack, decodePack, encodePack, esc, LIMIT, parseLines, parsePacks, type Item, type Pack } from './pack';
 import { buildQuiz, layQuiz, level as quizLevel, PACK_THEME, packQuestions, QUIZ_COUNT, solution, SUBJECT_IDS, SUBJECTS, type Subject } from './quiz';
@@ -63,6 +65,13 @@ const stage = () => (lesson() ? LESSON_LEVELS[lesson()!] : quiz === 'mine' ? qui
 let rounds: Round[] = [];
 let primary: (() => void) | null = null, countTimer = 0, turn = 0;
 let frames = { t: 0, n: 0, fps: 0 };
+/** 화면이 끊기면 그림 품질을 낮추고, 다음에도 그 품질로 시작합니다. */
+const quality = new Quality(Number(store.get('sky-run-look', '0')));
+/** 카메라 연결이 끊기면 달리기를 멈추고 다시 연결하게 합니다. */
+const lost = new LostCam({
+  ended: () => cam.ended, lost: () => { pause(); voice.hush(); cam.stop(); players.forEach((p) => p.eye.reset()); }, look: 'panel', quit: () => leave(),
+  open: () => { const id = store.get('camera', ''); return cam.open(id || undefined, testVideo, duo()).catch((e) => { if (id) return cam.open(undefined, testVideo, duo()); throw e; }); },
+});
 const nextPose = poseDeck();
 /** 같은 주소(github.io)의 다른 앱과 섞이지 않도록 고유한 이름으로 저장합니다. */
 const KEY = 'sky-run-records';
@@ -107,8 +116,8 @@ function seat(n: 1 | 2) {
   layout();
 }
 function layout() {
-  renderer.setSize(innerWidth, innerHeight, false); const w = innerWidth / players.length;
-  players.forEach((p, i) => p.world.layout(i * w, w, innerHeight));
+  renderer.setPixelRatio(Math.min(devicePixelRatio, LOOKS[quality.level].ratio)); renderer.setSize(innerWidth, innerHeight, false); const w = innerWidth / players.length;
+  players.forEach((p, i) => { p.world.layout(i * w, w, innerHeight); p.world.setShadow(LOOKS[quality.level].shadow); });
 }
 function scenery(theme: number) { dist = 0; players.forEach((p) => { p.world.setTheme(theme); p.world.setCourse([]); }); }
 
@@ -123,7 +132,7 @@ function title() {
     ${seg('view', '내 모습을 보여 주는 방식', VIEWS, view, (v) => void setView(v))}
     ${seg<Pace>('pace', '빠르기', [['easy', '천천히'], ['normal', '보통'], ['fast', '빠르게']], pace, (v) => { pace = v; store.set('pace', v); })}
     ${seg('auto', '실력에 맞춰 조절 (혼자)', [['1', '켜기'], ['0', '끄기']], auto ? '1' : '0', (v) => { auto = v === '1'; store.set('auto', v); })}</div>
-    ${best ? `<p class="lead" style="margin:8px 0 0;font-size:19px">혼자 하기 최고 점수 ${best.toLocaleString()}점</p>` : ''}</section>`, false, () => void setup(1));
+    ${best ? `<p class="lead" style="margin:8px 0 0;font-size:19px">혼자 하기 최고 점수 ${best.toLocaleString()}점</p>` : ''}<p class="hub"><a href="https://wbmaker2.github.io/3d-webcam-game-hub/">다른 웹캠 게임 보기</a></p></section>`, false, () => void setup(1));
   $('#duo').onclick = () => void setup(2); $('#team').onclick = () => { team = true; void setup(2); }; $('#person').onclick = pickPerson; $('#quiz').onclick = pickQuiz; $('#klass').onclick = openClass; $('#drills').onclick = pick; $('#learn').onclick = () => { learn = true; void setup(1); }; $('#records').onclick = showRecords;
 }
 
@@ -553,7 +562,7 @@ function drawTeam() {
   if (n >= goal && !reached) { reached = true; e.classList.add('done'); audio.sfx.clear(); cheer(null); }
 }
 function countdown(then?: () => void) {
-  mode = 'count'; let n = 3; clearInterval(countTimer);
+  mode = 'count'; quality.pause(); let n = 3; clearInterval(countTimer);
   const tick = () => { if (n > 0) { $('#count').textContent = String(n--); audio.sfx.count(false); } else { clearInterval(countTimer); $('#count').textContent = ''; audio.sfx.count(true); mode = 'play'; players.forEach((p) => (p.lostSince = 0)); then?.(); } };
   tick(); countTimer = window.setInterval(tick, 750);
 }
@@ -679,9 +688,11 @@ function gesture(dt: number) {
 let last = performance.now();
 function frame(now: number) {
   requestAnimationFrame(frame);
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const real = (now - last) / 1000, dt = Math.min(0.05, real); last = now;
   frames.n++; if (now - frames.t > 1000) { frames = { t: now, n: 0, fps: frames.n * 1000 / (now - frames.t) }; document.documentElement.dataset.fps = frames.fps.toFixed(0); }
-  look(now); gesture(dt); if (mode === 'learn') teach(dt);
+  const gone = lost.check(!['title', 'pick', 'result', 'final'].includes(mode)); // 결과 화면은 다음으로 넘어갈 때 알려 줍니다.
+  if (!gone) { look(now); gesture(dt); if (mode === 'learn') teach(dt); }
+  if (mode === 'play' && quality.tick(real)) { store.set('sky-run-look', String(quality.level)); layout(); }
   if (mode === 'play') {
     speed += (course.speed * (adaptive() ? tempo.at(players[0].upcoming) : 1) - speed) * (1 - Math.exp(-dt / 0.5)); // 갑자기 바뀌지 않게 서서히
     dist += speed * dt;
@@ -697,7 +708,7 @@ function frame(now: number) {
 }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
-if (import.meta.env.DEV) Object.assign(window, { __game: { audio, cam, get players() { return players; }, get mode() { return mode; }, get dist() { return dist; }, set dist(v) { dist = v; }, get course() { return course; }, get rounds() { return rounds; }, get goal() { return goal; }, get tempo() { return tempo; }, get speed() { return speed; }, intro, play, title, setView, finishLevel, get lesson() { return lesson(); }, get coach() { return coach; } } });
+if (import.meta.env.DEV) Object.assign(window, { __game: { audio, cam, get players() { return players; }, get mode() { return mode; }, quality, get dist() { return dist; }, set dist(v) { dist = v; }, get course() { return course; }, get rounds() { return rounds; }, get goal() { return goal; }, get tempo() { return tempo; }, get speed() { return speed; }, intro, play, title, setView, finishLevel, get lesson() { return lesson(); }, get coach() { return coach; } } });
 
 (async () => {
   try {

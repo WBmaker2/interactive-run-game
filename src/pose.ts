@@ -25,6 +25,8 @@ export class Camera {
   }
   /** 카메라가 켜져 있는지 */
   get live() { return !!this.stream?.active; }
+  /** 켜 둔 카메라의 연결이 끊어졌는지(선이 빠지거나 다른 앱이 가져간 경우) */
+  get ended() { return !!this.stream && !this.stream.active; }
   stop() { this.stream?.getTracks().forEach((t) => t.stop()); this.stream = null; this.video.srcObject = null; }
   async devices() { return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'); }
 }
